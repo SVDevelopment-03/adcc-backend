@@ -9,6 +9,7 @@ import {
   unregisterWebPushTokenSchema,
   sendStaffWebPushSchema,
   sendCampaignBroadcastSchema,
+  savePushDraftSchema,
 } from '@/validators/push-notification.validator';
 import {
   registerWebPushToken,
@@ -18,6 +19,9 @@ import {
   sendCampaignBroadcast,
   getNotificationsInbox,
   getPushCampaigns,
+  createPushDraft,
+  updatePushDraft,
+  deletePushCampaign,
   markNotificationAsRead,
   markAllNotificationsAsRead,
 } from '@/controllers/push-notification.controller';
@@ -115,6 +119,31 @@ router.get(
   authenticate,
   requireStaffPermission('app_configuration'),
   getPushCampaigns
+);
+
+router.delete(
+  '/campaigns/:id',
+  authenticate,
+  requireStaffPermission('app_configuration'),
+  deletePushCampaign
+);
+
+router.post(
+  '/drafts',
+  authenticate,
+  requireStaffPermission('app_configuration'),
+  upload.none(),
+  validate(savePushDraftSchema),
+  createPushDraft
+);
+
+router.put(
+  '/drafts/:id',
+  authenticate,
+  requireStaffPermission('app_configuration'),
+  upload.none(),
+  validate(savePushDraftSchema),
+  updatePushDraft
 );
 
 router.get(

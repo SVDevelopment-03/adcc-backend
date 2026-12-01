@@ -71,6 +71,25 @@ export const sendStaffWebPushSchema = z
       { message: 'Invalid image URL' }
     ),
     actions: optionalStringField('Invalid actions payload').optional(),
+    draftId: optionalStringField('Invalid draft id'),
+  })
+  .strict();
+
+/** Drafts can be half-written: every field is optional (the controller needs a title or message). */
+export const savePushDraftSchema = z
+  .object({
+    title: z.preprocess(firstValue, z.string()).optional(),
+    body: z.preprocess(firstValue, z.string()).optional(),
+    audienceType: z.preprocess(firstValue, z.string()).optional(),
+    deliveryType: z.preprocess(firstValue, z.enum(['app', 'email', 'both'])).optional(),
+    selectedUserIds: z.preprocess(firstValue, z.string()).optional(),
+    communityId: z.preprocess(firstValue, z.string()).optional(),
+    externalEmails: z.preprocess(firstValue, z.string()).optional(),
+    scheduleDate: z.preprocess(firstValue, z.string()).optional(),
+    scheduleTime: z.preprocess(firstValue, z.string()).optional(),
+    url: z.preprocess(firstValue, z.string()).optional(),
+    image: z.preprocess(firstValue, z.string()).optional(),
+    actions: z.preprocess(firstValue, z.string()).optional(),
   })
   .strict();
 
