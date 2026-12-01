@@ -24,6 +24,8 @@ export interface IEventLeadTrack {
 
 export interface IEventLead extends Document {
   eventId: mongoose.Types.ObjectId;
+  /** App user this registration belongs to (one user per mobile number). */
+  userId?: mongoose.Types.ObjectId;
   firstName: string;
   lastName: string;
   dateOfBirth: Date;
@@ -47,6 +49,7 @@ const EventLeadSchema = new Schema(
       ref: 'events',
       required: true,
     },
+    userId: { type: Schema.Types.ObjectId, ref: 'users', index: true },
     firstName: { type: String, required: [true, 'First name is required'], trim: true, maxlength: 120 },
     lastName: { type: String, required: [true, 'Last name is required'], trim: true, maxlength: 120 },
     dateOfBirth: { type: Date, required: [true, 'Date of birth is required'] },

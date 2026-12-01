@@ -21,12 +21,12 @@ import {
 } from '@/services/user-stats.service';
 import dayjs from 'dayjs';
 import { getEffectiveEventStatus, isEventCalendarDateInPast } from '@/utils/event-date';
-import { randomInt } from 'node:crypto';
 import mongoose, { type PipelineStage } from 'mongoose';
 import { SupportedLanguage } from '@/utils/localization';
 import  {localizeEventPayload}  from '@/utils/event-payload';
 import {
   attachParticipantCounts,
+  generateParticipantCode,
 } from '@/services/event-participants.service';
 // import { localizeDocumentFields, SupportedLanguage, localizeEventStatic } from '@/utils/localization';
 import {
@@ -250,19 +250,6 @@ const EVENT_RESULT_STATUSES = new Set([
 ]);
 
 
-const generateParticipantCode = async (eventId: string): Promise<string> => {
-  const code = (): string => randomInt(100000000000, 1000000000000).toString();
-
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const candidate = code();
-    const existingParticipant = await EventResult.exists({ eventId, participantCode: candidate });
-    if (!existingParticipant) {
-      return candidate;
-    }
-  }
-
-  throw new AppError('Unable to generate participant code', 500);
-};
 
 const normalizeEventResultStatus = (value?: string): string | null => {
   if (!value) return null;

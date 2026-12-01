@@ -1,9 +1,26 @@
 import mongoose from 'mongoose';
+import { randomInt } from 'node:crypto';
+import { AppError } from '@/utils/app-error';
 import EventResult from '@/models/eventResult.model';
 import EventLead from '@/models/event-lead.model';
 
 /** EventResult statuses that mean the rider is (or was) registered for the event. */
 export const ACTIVE_PARTICIPANT_STATUSES = ['joined', 'checked_in', 'no_show', 'completed'] as const;
+
+/** A 12-digit participant code that is unique within the event. */
+export const generateParticipantCode = async (eventId: string): Promise<string> => {
+  const code = (): string => randomInt(100000000000, 1000000000000).toString();
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = code();
+    const existingParticipant = await EventResult.exists({ eventId, participantCode: candidate });
+    if (!existingParticipant) {
+      return candidate;
+    }
+  }
+
+  throw new AppError('Unable to generate participant code', 500);
+};
 
 const toObjectIds = (ids: string[]) =>
   ids.filter((id) => mongoose.Types.ObjectId.isValid(id)).map((id) => new mongoose.Types.ObjectId(id));
