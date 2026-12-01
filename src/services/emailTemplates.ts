@@ -234,12 +234,6 @@ export function announcementEmail(vars: {
             <img src="${siteUrl}/images/adcc-logo.png" alt="Abu Dhabi Cycling Club" width="176" style="display:block;width:176px;max-width:60%;height:auto;border:0" />
           </a>
         </td></tr>
-        <tr><td style="font-size:0;line-height:0">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-            <td width="50%" height="4" style="background:#04944a;font-size:0;line-height:0">&nbsp;</td>
-            <td width="50%" height="4" style="background:#e01a38;font-size:0;line-height:0">&nbsp;</td>
-          </tr></table>
-        </td></tr>
         ${imageHtml}
         <tr><td style="background:#ffffff;padding:32px 36px 8px 36px">
           <h1 dir="auto" style="margin:0 0 16px 0;${font};font-size:26px;line-height:32px;font-weight:700;color:#111118">${escapeHtml(vars.title)}</h1>
@@ -250,15 +244,16 @@ export function announcementEmail(vars: {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" style="background:#e9e5de;font-size:0;line-height:0">&nbsp;</td></tr></table>
         </td></tr>
         <tr><td style="background:#ffffff;padding:20px 36px 26px 36px;font-size:14px;line-height:22px;color:#5c5a63">
-          <strong style="color:#111118">Ride with the club.</strong>
-          Events, communities and challenges are all in the DARRAJA app and at
+          <strong style="color:#111118">DARRAJA - One Community. Endless Rides.</strong>
+          Discover it all, right at your fingertips in the DARRAJA app or at
           <a href="${siteUrl}" style="color:#C12D32;text-decoration:underline">${siteLabel}</a>.
         </td></tr>
         <tr><td align="center" style="background:#111118;padding:30px 28px 28px 28px;border-radius:0 0 12px 12px">
           <img src="${siteUrl}/images/adcc-logo-header.png" alt="Abu Dhabi Cycling Club" width="132" style="display:block;width:132px;height:auto;border:0;margin:0 auto 18px auto" />
-          <p style="margin:0 0 14px 0;font-size:13px;line-height:20px;color:#d9d7dc">
+          <p style="margin:0 0 4px 0;font-size:13px;line-height:20px">
             <a href="${siteUrl}" style="color:#ffffff;text-decoration:none;font-weight:700">${siteLabel}</a>
-            <span style="color:#5e5c66">&nbsp;&nbsp;|&nbsp;&nbsp;</span>
+          </p>
+          <p style="margin:0 0 14px 0;font-size:13px;line-height:20px">
             <a href="mailto:${escapeHtml(contactEmail)}" style="color:#ffffff;text-decoration:none;font-weight:700">${escapeHtml(contactEmail)}</a>
           </p>
           <p style="margin:0;font-size:12px;line-height:18px;color:#8f8c98">
@@ -277,6 +272,8 @@ export function announcementEmail(vars: {
     '',
     vars.body,
     ...(buttons.length ? ['', ...buttons.map((a) => `${a.title}: ${a.action}`)] : []),
+    '',
+    `DARRAJA - One Community. Endless Rides. Discover it all, right at your fingertips in the DARRAJA app or at ${siteLabel}.`,
     '',
     `Abu Dhabi Cycling Club - ${siteUrl}`,
     `Contact: ${contactEmail}`,

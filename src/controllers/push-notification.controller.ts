@@ -13,6 +13,7 @@ import emailService from '@/services/email.service';
 import { announcementEmail } from '@/services/emailTemplates';
 import PushCampaign from '@/models/push-campaign.model';
 import mongoose from 'mongoose';
+import { escapeRegex } from '@/utils/regex.util';
 
 const STAFF_ROLES: Array<'Admin' | 'Vendor' | 'Member'> = ['Vendor'];
 
@@ -606,34 +607,90 @@ export const sendCampaignBroadcast = asyncHandler(
   }
 );
 
-type CampaignStatus = 'draft' | 'sent';
 
 /** Legacy records (before drafts existed) have no status and are sent broadcasts. */
-const statusFilter = (status: CampaignStatus) =>
-  status === 'draft' ? { status: 'draft' as const } : { status: { $ne: 'draft' as const } };
+const SENT_FILTER = { status: { $ne: 'draft' } };
+const DRAFT_FILTER = { status: 'draft' };
+
+/** Builds the list filter from query params; every param is optional. */
+const buildCampaignFilter = (q: Record<string, unknown>) => {
+  const and: Record<string, unknown>[] = [];
+  if (q.status === 'draft') and.push(DRAFT_FILTER);
+  else if (q.status !== 'all') and.push(SENT_FILTER);
+
+  const search = typeof q.q === 'string' ? q.q.trim() : '';
+  if (search) {
+    const rx = { $regex: escapeRegex(search), $options: 'i' };
+    and.push({ $or: [{ title: rx }, { body: rx }] });
+  }
+  if (typeof q.deliveryType === 'string' && ['app', 'email', 'both'].includes(q.deliveryType)) {
+    and.push({ deliveryType: q.deliveryType });
+  }
+  if (typeof q.audienceType === 'string' && q.audienceType.trim()) {
+    and.push({ audienceType: q.audienceType.trim() });
+  }
+  if (typeof q.createdBy === 'string' && mongoose.isValidObjectId(q.createdBy)) {
+    and.push({ createdBy: new mongoose.Types.ObjectId(q.createdBy) });
+  }
+  // Date range (YYYY-MM-DD, inclusive) on when the campaign was created/sent
+  const range: Record<string, Date> = {};
+  if (typeof q.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.from)) range.$gte = new Date(`${q.from}T00:00:00.000Z`);
+  if (typeof q.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.to)) range.$lte = new Date(`${q.to}T23:59:59.999Z`);
+  if (Object.keys(range).length) and.push({ createdAt: range });
+
+  return and.length ? { $and: and } : {};
+};
+
+const toCampaignResponse = (c: any, readCount: number) => ({
+  id: String(c._id),
+  status: c.status === 'draft' ? 'draft' : 'sent',
+  title: c.title,
+  body: c.body,
+  image: c.image ?? null,
+  url: c.url ?? null,
+  actions: c.actions ?? null,
+  audienceType: c.audienceType,
+  deliveryType: c.deliveryType,
+  selectedUserIds: c.selectedUserIds ?? [],
+  externalEmails: c.externalEmails ?? null,
+  communityId: c.communityId ?? null,
+  scheduleDate: c.scheduleDate ?? null,
+  scheduleTime: c.scheduleTime ?? null,
+  recipientCount: c.recipientCount ?? 0,
+  pushSuccessCount: c.pushSuccessCount ?? 0,
+  pushFailureCount: c.pushFailureCount ?? 0,
+  emailCount: c.emailCount ?? 0,
+  readCount,
+  createdBy: c.createdBy && c.createdBy._id
+    ? { id: String(c.createdBy._id), fullName: c.createdBy.fullName, email: c.createdBy.email }
+    : null,
+  sentAt: c.status === 'draft' ? null : c.sentAt ?? c.createdAt,
+  createdAt: c.createdAt,
+  updatedAt: c.updatedAt,
+});
 
 /**
- * Dashboard campaigns: sent history (default) or saved drafts, newest first.
- * GET /v1/push-notifications/campaigns?status=sent|draft&page=1&limit=20
+ * Dashboard campaigns, newest first.
+ * GET /v1/push-notifications/campaigns?status=sent|draft|all&q=&deliveryType=&audienceType=&createdBy=&from=&to=&page=1&limit=20
+ * status defaults to sent (history).
  */
 export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const status: CampaignStatus = req.query.status === 'draft' ? 'draft' : 'sent';
   const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 5, 1), 100);
   const page = Math.max(parseInt(req.query.page as string) || 1, 1);
-  const filter = statusFilter(status);
+  const filter = buildCampaignFilter(req.query as Record<string, unknown>);
 
   const [campaigns, total] = await Promise.all([
-    PushCampaign.find(filter)
-      .sort(status === 'draft' ? { updatedAt: -1 } : { createdAt: -1 })
+    PushCampaign.find(filter as any)
+      .sort(req.query.status === 'draft' ? { updatedAt: -1 } : { createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .populate('createdBy', 'fullName email')
       .lean(),
-    PushCampaign.countDocuments(filter),
+    PushCampaign.countDocuments(filter as any),
   ]);
 
-  const ids = campaigns.map((c) => String(c._id));
-  const readRows = ids.length && status === 'sent'
+  const ids = campaigns.filter((c: any) => c.status !== 'draft').map((c) => String(c._id));
+  const readRows = ids.length
     ? await Notification.aggregate<{ _id: string; count: number }>([
         { $match: { 'data.campaignId': { $in: ids }, isRead: true } },
         { $group: { _id: '$data.campaignId', count: { $sum: 1 } } },
@@ -644,35 +701,65 @@ export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Respo
   sendSuccess(
     res,
     {
-      campaigns: campaigns.map((c: any) => ({
-        id: String(c._id),
-        status: c.status === 'draft' ? 'draft' : 'sent',
-        title: c.title,
-        body: c.body,
-        image: c.image ?? null,
-        url: c.url ?? null,
-        actions: c.actions ?? null,
-        audienceType: c.audienceType,
-        deliveryType: c.deliveryType,
-        selectedUserIds: c.selectedUserIds ?? [],
-        externalEmails: c.externalEmails ?? null,
-        communityId: c.communityId ?? null,
-        scheduleDate: c.scheduleDate ?? null,
-        scheduleTime: c.scheduleTime ?? null,
-        recipientCount: c.recipientCount,
-        pushSuccessCount: c.pushSuccessCount,
-        pushFailureCount: c.pushFailureCount,
-        emailCount: c.emailCount,
-        readCount: readById.get(String(c._id)) ?? 0,
-        createdBy: c.createdBy ? { id: String(c.createdBy._id), fullName: c.createdBy.fullName, email: c.createdBy.email } : null,
-        sentAt: c.sentAt ?? (c.status === 'draft' ? null : c.createdAt),
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-      })),
+      campaigns: campaigns.map((c) => toCampaignResponse(c, readById.get(String(c._id)) ?? 0)),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     },
     'Push campaigns retrieved'
   );
+});
+
+/**
+ * Totals for the stat cards, plus the admins who have sent or drafted campaigns (for the "Sent by" filter).
+ * GET /v1/push-notifications/campaigns/stats
+ */
+export const getPushCampaignStats = asyncHandler(async (_req: AuthRequest, res: Response) => {
+  const [sentAgg, draftCount, senderIds] = await Promise.all([
+    PushCampaign.aggregate<{ _id: null; count: number; recipients: number; emails: number }>([
+      { $match: SENT_FILTER },
+      { $group: { _id: null, count: { $sum: 1 }, recipients: { $sum: { $ifNull: ['$recipientCount', 0] } }, emails: { $sum: { $ifNull: ['$emailCount', 0] } } } },
+    ]),
+    PushCampaign.countDocuments(DRAFT_FILTER as any),
+    PushCampaign.distinct('createdBy'),
+  ]);
+
+  const sentIds = (await PushCampaign.find(SENT_FILTER as any).select('_id').lean()).map((c) => String(c._id));
+  const readCount = sentIds.length
+    ? await Notification.countDocuments({ 'data.campaignId': { $in: sentIds }, isRead: true })
+    : 0;
+
+  const senders = await User.find({ _id: { $in: senderIds.filter(Boolean) } }).select('fullName email').lean();
+  const sent = sentAgg[0] ?? { count: 0, recipients: 0, emails: 0 };
+
+  sendSuccess(
+    res,
+    {
+      totalSent: sent.count,
+      drafts: draftCount,
+      totalRecipients: sent.recipients,
+      totalEmails: sent.emails,
+      totalRead: readCount,
+      readRate: sent.recipients > 0 ? Math.round((readCount / sent.recipients) * 100) : 0,
+      senders: senders
+        .map((u: any) => ({ id: String(u._id), fullName: u.fullName || u.email || 'Unknown' }))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+    },
+    'Push campaign stats retrieved'
+  );
+});
+
+/**
+ * One campaign (to edit a draft or reuse a sent one)
+ * GET /v1/push-notifications/campaigns/:id
+ */
+export const getPushCampaignById = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new AppError('Campaign not found', 404);
+  const c = await PushCampaign.findById(id).populate('createdBy', 'fullName email').lean();
+  if (!c) throw new AppError('Campaign not found', 404);
+  const readCount = c.status === 'draft'
+    ? 0
+    : await Notification.countDocuments({ 'data.campaignId': String(c._id), isRead: true });
+  sendSuccess(res, toCampaignResponse(c, readCount), 'Push campaign retrieved');
 });
 
 /** Draft fields from the request body. Missing fields are cleared, so a save always mirrors the form. */
