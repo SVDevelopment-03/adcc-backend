@@ -312,7 +312,7 @@ export const sendWebPushToStaff = asyncHandler(
  */
 export const sendTestBroadcast = asyncHandler(
   async (req: AuthRequest, res: Response) => {
-      const { title, body, url, audienceType, deliveryType, externalEmails, selectedUserIds, communityId, image, actions } = req.body as {
+      const { title, body, url, audienceType, deliveryType, externalEmails, selectedUserIds, communityId, image, actions, draftId } = req.body as {
         title: string;
         body: string;
         url?: string;
@@ -323,6 +323,8 @@ export const sendTestBroadcast = asyncHandler(
         communityId?: string;
         image?: string;
         actions?: string;
+        /** Set when sending a saved draft; the draft is removed once it has been sent. */
+        draftId?: string;
       };
 
     const parseIdList = (value?: string) =>
@@ -347,6 +349,31 @@ export const sendTestBroadcast = asyncHandler(
     if (audienceType === 'selected_users' && selectedIds.length === 0) {
       throw new AppError('Select at least one user', 400);
     }
+
+    // History record of what was sent; a sent draft is removed so it isn't sent twice.
+    const recordSentCampaign = async (fields: Record<string, unknown>) => {
+      try {
+        await PushCampaign.create({
+          status: 'sent',
+          sentAt: new Date(),
+          title,
+          body,
+          image: image || undefined,
+          url: url || undefined,
+          actions: actions || undefined,
+          selectedUserIds: selectedIds,
+          externalEmails: externalEmails || undefined,
+          communityId: communityId || undefined,
+          createdBy: req.user?.id,
+          ...fields,
+        });
+        if (draftId && mongoose.isValidObjectId(draftId)) {
+          await PushCampaign.deleteOne({ _id: draftId, status: 'draft' });
+        }
+      } catch (err: any) {
+        console.error('[push] failed to record campaign', err?.message ?? err);
+      }
+    };
 
     // null => staff-only audience
     const audienceUserIds = await resolveAudienceUserIds(audienceType, selectedIds);
@@ -389,14 +416,11 @@ export const sendTestBroadcast = asyncHandler(
       }
 
       if (deliveryType === 'email') {
-        await PushCampaign.create({
-          title,
-          body,
+        await recordSentCampaign({
           audienceType: audienceType || 'staff',
           deliveryType: 'email',
           emailCount: emailsSentCount,
-          createdBy: req.user?.id,
-        }).catch((err: any) => console.error('[push] failed to record campaign', err?.message ?? err));
+        });
         sendSuccess(res, { sentTo: emailsSentCount }, 'Test broadcast emails sent');
         return;
       }
@@ -432,18 +456,15 @@ export const sendTestBroadcast = asyncHandler(
           },
           { url, image, actions: parsedActions }
         );
-        await PushCampaign.create({
+        await recordSentCampaign({
           _id: campaignId,
-          title,
-          body,
           audienceType: audienceType || 'all',
           deliveryType: deliveryType === 'both' ? 'both' : 'app',
           recipientCount: result.userCount,
           pushSuccessCount: result.successCount,
           pushFailureCount: result.failureCount,
           emailCount: emailsSentCount,
-          createdBy: req.user?.id,
-        }).catch((err: any) => console.error('[push] failed to record campaign', err?.message ?? err));
+        });
         sendSuccess(
           res,
           {
@@ -585,16 +606,34 @@ export const sendCampaignBroadcast = asyncHandler(
   }
 );
 
+type CampaignStatus = 'draft' | 'sent';
+
+/** Legacy records (before drafts existed) have no status and are sent broadcasts. */
+const statusFilter = (status: CampaignStatus) =>
+  status === 'draft' ? { status: 'draft' as const } : { status: { $ne: 'draft' as const } };
+
 /**
- * Recent dashboard broadcasts with delivery and read counts
- * GET /v1/push-notifications/campaigns?limit=5
+ * Dashboard campaigns: sent history (default) or saved drafts, newest first.
+ * GET /v1/push-notifications/campaigns?status=sent|draft&page=1&limit=20
  */
 export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 5, 1), 50);
-  const campaigns = await PushCampaign.find({}).sort({ createdAt: -1 }).limit(limit).lean();
+  const status: CampaignStatus = req.query.status === 'draft' ? 'draft' : 'sent';
+  const limit = Math.min(Math.max(parseInt(req.query.limit as string) || 5, 1), 100);
+  const page = Math.max(parseInt(req.query.page as string) || 1, 1);
+  const filter = statusFilter(status);
+
+  const [campaigns, total] = await Promise.all([
+    PushCampaign.find(filter)
+      .sort(status === 'draft' ? { updatedAt: -1 } : { createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .populate('createdBy', 'fullName email')
+      .lean(),
+    PushCampaign.countDocuments(filter),
+  ]);
 
   const ids = campaigns.map((c) => String(c._id));
-  const readRows = ids.length
+  const readRows = ids.length && status === 'sent'
     ? await Notification.aggregate<{ _id: string; count: number }>([
         { $match: { 'data.campaignId': { $in: ids }, isRead: true } },
         { $group: { _id: '$data.campaignId', count: { $sum: 1 } } },
@@ -605,21 +644,115 @@ export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Respo
   sendSuccess(
     res,
     {
-      campaigns: campaigns.map((c) => ({
+      campaigns: campaigns.map((c: any) => ({
         id: String(c._id),
+        status: c.status === 'draft' ? 'draft' : 'sent',
         title: c.title,
+        body: c.body,
+        image: c.image ?? null,
+        url: c.url ?? null,
+        actions: c.actions ?? null,
         audienceType: c.audienceType,
         deliveryType: c.deliveryType,
+        selectedUserIds: c.selectedUserIds ?? [],
+        externalEmails: c.externalEmails ?? null,
+        communityId: c.communityId ?? null,
+        scheduleDate: c.scheduleDate ?? null,
+        scheduleTime: c.scheduleTime ?? null,
         recipientCount: c.recipientCount,
         pushSuccessCount: c.pushSuccessCount,
         pushFailureCount: c.pushFailureCount,
         emailCount: c.emailCount,
         readCount: readById.get(String(c._id)) ?? 0,
+        createdBy: c.createdBy ? { id: String(c.createdBy._id), fullName: c.createdBy.fullName, email: c.createdBy.email } : null,
+        sentAt: c.sentAt ?? (c.status === 'draft' ? null : c.createdAt),
         createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
       })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     },
     'Push campaigns retrieved'
   );
+});
+
+/** Draft fields from the request body. Missing fields are cleared, so a save always mirrors the form. */
+const draftFieldsFromBody = (b: Record<string, any>) => {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const title = str(b.title) ?? '';
+  const body = str(b.body) ?? '';
+  if (!title && !body) {
+    throw new AppError('Add a title or message before saving a draft', 400);
+  }
+  return {
+    title,
+    body,
+    image: str(b.image),
+    url: str(b.url),
+    actions: str(b.actions),
+    audienceType: str(b.audienceType) ?? 'all',
+    deliveryType: ['app', 'email', 'both'].includes(b.deliveryType) ? b.deliveryType : 'app',
+    selectedUserIds: str(b.selectedUserIds)
+      ? Array.from(new Set(String(b.selectedUserIds).split(',').map((x) => x.trim()).filter(Boolean)))
+      : [],
+    externalEmails: str(b.externalEmails),
+    communityId: str(b.communityId),
+    scheduleDate: str(b.scheduleDate),
+    scheduleTime: str(b.scheduleTime),
+  };
+};
+
+const toDraftResponse = (d: any) => ({ id: String(d._id), status: 'draft', updatedAt: d.updatedAt });
+
+/**
+ * Save a new draft
+ * POST /v1/push-notifications/drafts
+ */
+export const createPushDraft = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const draft = await PushCampaign.create({
+    ...draftFieldsFromBody(req.body),
+    status: 'draft',
+    createdBy: req.user?.id,
+    updatedBy: req.user?.id,
+  });
+  sendSuccess(res, toDraftResponse(draft), 'Draft saved', 201);
+});
+
+/**
+ * Update a saved draft (replaces its content with the form)
+ * PUT /v1/push-notifications/drafts/:id
+ */
+export const updatePushDraft = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new AppError('Draft not found', 404);
+
+  const fields = draftFieldsFromBody(req.body);
+  const unset: Record<string, 1> = {};
+  const set: Record<string, unknown> = { updatedBy: req.user?.id };
+  Object.entries(fields).forEach(([k, v]) => {
+    if (v === undefined) unset[k] = 1;
+    else set[k] = v;
+  });
+
+  const draft = await PushCampaign.findOneAndUpdate(
+    { _id: id, status: 'draft' },
+    { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+    { returnDocument: 'after' }
+  );
+  if (!draft) throw new AppError('Draft not found', 404);
+  sendSuccess(res, toDraftResponse(draft), 'Draft updated');
+});
+
+/**
+ * Delete a draft, or remove a sent campaign from history.
+ * Removing history does not recall the notification from users' inboxes.
+ * DELETE /v1/push-notifications/campaigns/:id
+ */
+export const deletePushCampaign = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new AppError('Campaign not found', 404);
+  const deleted = await PushCampaign.findByIdAndDelete(id);
+  if (!deleted) throw new AppError('Campaign not found', 404);
+  sendSuccess(res, { id }, deleted.status === 'draft' ? 'Draft deleted' : 'Removed from history');
 });
 
 /**
