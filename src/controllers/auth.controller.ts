@@ -97,7 +97,10 @@ export const verifyFirebaseAuth = asyncHandler(
         user = await User.findOne({ email: email });
       }
       if (!user && phone) {
-        user = await User.findOne({ phone: phone });
+        // Any stored format of the number, e.g. a profile created by a website registration
+        user = await User.findOne({
+          $or: getPhoneLookupVariants(phone).map((value) => ({ phone: value })),
+        });
       }
 
       // If we found a matching user by email/phone, attach the firebaseUid so

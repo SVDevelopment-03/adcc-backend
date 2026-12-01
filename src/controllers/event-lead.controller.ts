@@ -10,6 +10,11 @@ import { buildCsv, sendCsv } from '@/utils/csv';
 import { idOrSlugFilter } from '@/utils/slug';
 import { getEffectiveEventStatus } from '@/utils/event-date';
 import type { CreateEventLeadInput } from '@/validators/event-lead.validator';
+import {
+  findOrCreateUserByPhone,
+  isRegisteredForEvent,
+  registerUserForEvent,
+} from '@/services/internal-event-registration.service';
 
 // Same rule the public page uses: an Open event whose date has passed reads as Closed.
 const REGISTRATION_CLOSED_STATUSES = ['Draft', 'Disabled', 'Cancelled', 'Archived', 'Closed', 'Completed'];
@@ -52,10 +57,22 @@ export const createEventLead = asyncHandler(async (req: Request, res: Response) 
     throw new AppError('Please select a valid race location', 400);
   }
 
+  const eventId = event._id as mongoose.Types.ObjectId;
+  const dob = new Date(`${dateOfBirth}T00:00:00.000Z`);
+
+  // The mobile number identifies the app user: reuse their profile or create one
+  // they can log in to the app with, then register them for this event there.
+  const user = await findOrCreateUserByPhone({ ...rest, dateOfBirth: dob });
+  const userId = user._id as mongoose.Types.ObjectId;
+  if (await isRegisteredForEvent(eventId, userId)) {
+    throw new AppError('This mobile number is already registered for this event', 409);
+  }
+
   const lead = await EventLead.create({
     ...rest,
-    eventId: event._id,
-    dateOfBirth: new Date(`${dateOfBirth}T00:00:00.000Z`),
+    eventId,
+    userId,
+    dateOfBirth: dob,
     raceTracks: selectedTracks.map((track) => ({
       trackId: track!._id,
       name: track!.name,
@@ -63,6 +80,14 @@ export const createEventLead = asyncHandler(async (req: Request, res: Response) 
       time: track!.time,
     })),
   });
+
+  try {
+    await registerUserForEvent(eventId, userId);
+  } catch (error) {
+    // Keep the form and the app in step: no lead without the app registration
+    await EventLead.deleteOne({ _id: lead._id });
+    throw error;
+  }
 
   sendSuccess(res, { id: lead._id }, 'Your registration has been received.', 201);
 });
