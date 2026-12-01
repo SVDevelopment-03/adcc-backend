@@ -19,6 +19,8 @@ import {
   sendCampaignBroadcast,
   getNotificationsInbox,
   getPushCampaigns,
+  getPushCampaignStats,
+  getPushCampaignById,
   createPushDraft,
   updatePushDraft,
   deletePushCampaign,
@@ -119,6 +121,20 @@ router.get(
   authenticate,
   requireStaffPermission('app_configuration'),
   getPushCampaigns
+);
+
+router.get(
+  '/campaigns/stats',
+  authenticate,
+  requireStaffPermission('app_configuration'),
+  getPushCampaignStats
+);
+
+router.get(
+  '/campaigns/:id',
+  authenticate,
+  requireStaffPermission('app_configuration'),
+  getPushCampaignById
 );
 
 router.delete(
