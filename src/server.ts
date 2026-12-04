@@ -24,6 +24,7 @@ import { requireDbReady } from './middleware/db-ready.middleware';
 import { startEventNotificationScheduler } from './services/event-notification.service';
 import { startChallengeNotificationScheduler } from './services/challenge-notification.service';
 import { startCommunityRideNotificationScheduler } from './services/community-ride-notification.service';
+import { startScheduledPushScheduler } from './services/scheduled-push.service';
 import { seedDefaultLookups, warmAllLookupCaches } from './services/lookup.service';
 
 const app = express();
@@ -81,6 +82,7 @@ const corsOptions: cors.CorsOptions = {
     startEventNotificationScheduler();
     startChallengeNotificationScheduler();
     startCommunityRideNotificationScheduler();
+    startScheduledPushScheduler();
   };
 
   const startNotificationSchedulersWhenDbReady = () => {

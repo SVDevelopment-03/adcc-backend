@@ -93,6 +93,24 @@ export const savePushDraftSchema = z
   })
   .strict();
 
+export const schedulePushSchema = z
+  .object({
+    ...savePushDraftSchema.shape,
+    scheduledAt: stringField('Scheduled time is required'),
+    draftId: optionalStringField('Invalid draft id'),
+  })
+  .strict();
+
+export const editSentPushSchema = z
+  .object({
+    title: stringField('Title is required'),
+    body: stringField('Message is required'),
+    image: z.preprocess(firstValue, z.string()).optional(),
+    url: z.preprocess(firstValue, z.string()).optional(),
+    actions: z.preprocess(firstValue, z.string()).optional(),
+  })
+  .strict();
+
 export const sendCampaignBroadcastSchema = z
   .object({
     message: stringField('Campaign message is required'),
