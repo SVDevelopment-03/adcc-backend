@@ -307,183 +307,206 @@ export const sendWebPushToStaff = asyncHandler(
   }
 );
 
+export interface BroadcastInput {
+  title: string;
+  body: string;
+  url?: string;
+  audienceType?: string;
+  deliveryType?: 'app' | 'email' | 'both';
+  externalEmails?: string; // comma separated
+  selectedUserIds?: string; // comma separated
+  communityId?: string;
+  image?: string;
+  actions?: string;
+}
+
+export interface BroadcastOutcome {
+  /** False when nobody was targeted (empty audience / no email recipients). */
+  delivered: boolean;
+  data: Record<string, unknown>;
+  message: string;
+  /** History fields for the campaign record; absent for staff-only sends, which aren't recorded. */
+  record?: Record<string, unknown>;
+}
+
+/**
+ * Sends a broadcast: email and/or in-app inbox + device push. Shared by the Send button and the
+ * scheduled-send sweep. Inbox entries point at `campaignId` (read tracking); the caller saves the record.
+ */
+export const performBroadcast = async (
+  input: BroadcastInput,
+  campaignId: mongoose.Types.ObjectId
+): Promise<BroadcastOutcome> => {
+  const { title, body, url, audienceType, deliveryType, externalEmails, selectedUserIds, communityId, image, actions } = input;
+
+  const parseIdList = (value?: string) =>
+    value
+      ? Array.from(
+          new Set(
+            value
+              .split(',')
+              .map((item) => item.trim())
+              .filter(Boolean)
+          )
+        )
+      : [];
+
+  const selectedIds = audienceType === 'selected_users' ? parseIdList(selectedUserIds) : [];
+  const externalEmailList = parseIdList(externalEmails);
+
+  if (!title || !body) {
+    throw new AppError('Title and body are required', 400);
+  }
+
+  if (audienceType === 'selected_users' && selectedIds.length === 0) {
+    throw new AppError('Select at least one user', 400);
+  }
+
+  const base = {
+    title,
+    body,
+    image: image || undefined,
+    url: url || undefined,
+    actions: actions || undefined,
+    selectedUserIds: selectedIds,
+    externalEmails: externalEmails || undefined,
+    communityId: communityId || undefined,
+  };
+
+  // null => staff-only audience
+  const audienceUserIds = await resolveAudienceUserIds(audienceType, selectedIds);
+
+  // If deliveryType includes email, handle email sending first (externalEmails or audience-based)
+  let emailsSentCount = 0;
+  if (deliveryType === 'email' || deliveryType === 'both') {
+    let emailTargets: string[] = [];
+
+    if (audienceUserIds) {
+      const users = await User.find({ _id: { $in: audienceUserIds } }).select('email').lean();
+      emailTargets = users.map((u: any) => u.email).filter(Boolean) as string[];
+    } else {
+      const staffUsers = await User.find({ role: { $in: STAFF_ROLES } }).select('email').lean();
+      emailTargets = staffUsers.map((u: any) => u.email).filter(Boolean) as string[];
+    }
+
+    emailTargets = Array.from(new Set([...emailTargets, ...externalEmailList]));
+
+    if (emailTargets.length === 0 && deliveryType === 'email') {
+      return { delivered: false, data: { sentTo: 0 }, message: 'No email recipients found' };
+    }
+
+    if (emailTargets.length > 0) {
+      try {
+        const mail = buildBroadcastEmail({ title, body, image, actions });
+        await emailService.sendEmail({ to: emailTargets, subject: mail.subject, text: mail.text, html: mail.html });
+        emailsSentCount = emailTargets.length;
+      } catch (err: any) {
+        const reason = err?.message || 'Unknown error';
+        console.error('[push] failed to send email recipients', err);
+        const hint = reason.includes('Greeting never received')
+          ? ' (Port/TLS mismatch — try port 465 with TLS ON, or port 587 with TLS OFF)'
+          : reason.includes('Invalid login') || reason.includes('authentication')
+            ? ' (Check username/password — Gmail requires an App Password)'
+            : '';
+        throw new AppError(`Failed to send emails: ${reason}${hint}`, 422);
+      }
+    }
+
+    if (deliveryType === 'email') {
+      return {
+        delivered: true,
+        data: { sentTo: emailsSentCount },
+        message: 'Test broadcast emails sent',
+        record: { ...base, audienceType: audienceType || 'staff', deliveryType: 'email', emailCount: emailsSentCount },
+      };
+    }
+  }
+
+  // App (or default): in-app inbox + device push
+  if (audienceUserIds) {
+    if (audienceUserIds.length === 0) {
+      return { delivered: false, data: { sentToUserCount: 0 }, message: 'No users found for this audience' };
+    }
+
+    const parsedActions = actions ? (() => { try { return JSON.parse(actions); } catch { return undefined; } })() : undefined;
+    const data: Record<string, unknown> = {
+      campaignId: String(campaignId),
+      ...(communityId ? { communityId } : {}),
+      ...(image ? { image } : {}),
+      ...(actions ? { actions } : {}),
+      ...(url ? { url } : {}),
+    };
+
+    // Every targeted user gets an inbox entry; push goes to those with registered devices
+    const result = await notificationService.broadcastNotificationToUsers(
+      audienceUserIds,
+      {
+        title,
+        body,
+        type: communityId ? 'community' : undefined,
+        data,
+      },
+      { url, image, actions: parsedActions }
+    );
+    return {
+      delivered: true,
+      data: {
+        sentToUserCount: result.userCount,
+        pushSuccessCount: result.successCount,
+        pushFailureCount: result.failureCount,
+      },
+      message: 'Notification sent',
+      record: {
+        ...base,
+        audienceType: audienceType || 'all',
+        deliveryType: deliveryType === 'both' ? 'both' : 'app',
+        recipientCount: result.userCount,
+        pushSuccessCount: result.successCount,
+        pushFailureCount: result.failureCount,
+        emailCount: emailsSentCount,
+      },
+    };
+  }
+
+  // default: staff
+  const parsedActionsStaff = actions ? (() => { try { return JSON.parse(String(actions)); } catch { return undefined; } })() : undefined;
+  const r = await notificationService.sendToStaff({ title, body, url, data: (image || actions) ? { ...(image ? { image } : {}), ...(actions ? { actions } : {}) } : undefined }, { image, actions: parsedActionsStaff });
+  return { delivered: true, data: { result: r }, message: 'Test broadcast sent to staff' };
+};
+
 /**
  * Test broadcast endpoint for admins — can target 'staff' (default) or 'all'
  * POST /v1/push-notifications/test-broadcast
  */
 export const sendTestBroadcast = asyncHandler(
   async (req: AuthRequest, res: Response) => {
-      const { title, body, url, audienceType, deliveryType, externalEmails, selectedUserIds, communityId, image, actions, draftId } = req.body as {
-        title: string;
-        body: string;
-        url?: string;
-        audienceType?: string;
-        deliveryType?: 'app' | 'email' | 'both';
-        externalEmails?: string; // comma separated
-        selectedUserIds?: string; // comma separated
-        communityId?: string;
-        image?: string;
-        actions?: string;
-        /** Set when sending a saved draft; the draft is removed once it has been sent. */
-        draftId?: string;
-      };
+    const { draftId, ...input } = req.body as BroadcastInput & {
+      /** Set when sending a saved draft; the draft is removed once it has been sent. */
+      draftId?: string;
+    };
 
-    const parseIdList = (value?: string) =>
-      value
-        ? Array.from(
-            new Set(
-              value
-                .split(',')
-                .map((item) => item.trim())
-                .filter(Boolean)
-            )
-          )
-        : [];
-
-    const selectedIds = audienceType === 'selected_users' ? parseIdList(selectedUserIds) : [];
-    const externalEmailList = parseIdList(externalEmails);
-
-    if (!title || !body) {
-      throw new AppError('Title and body are required', 400);
-    }
-
-    if (audienceType === 'selected_users' && selectedIds.length === 0) {
-      throw new AppError('Select at least one user', 400);
-    }
+    const campaignId = new mongoose.Types.ObjectId();
+    const outcome = await performBroadcast(input, campaignId);
 
     // History record of what was sent; a sent draft is removed so it isn't sent twice.
-    const recordSentCampaign = async (fields: Record<string, unknown>) => {
+    if (outcome.record) {
       try {
         await PushCampaign.create({
+          _id: campaignId,
           status: 'sent',
           sentAt: new Date(),
-          title,
-          body,
-          image: image || undefined,
-          url: url || undefined,
-          actions: actions || undefined,
-          selectedUserIds: selectedIds,
-          externalEmails: externalEmails || undefined,
-          communityId: communityId || undefined,
           createdBy: req.user?.id,
-          ...fields,
+          ...outcome.record,
         });
         if (draftId && mongoose.isValidObjectId(draftId)) {
-          await PushCampaign.deleteOne({ _id: draftId, status: 'draft' });
+          await PushCampaign.deleteOne({ _id: draftId, status: { $in: ['draft', 'scheduled'] } });
         }
       } catch (err: any) {
         console.error('[push] failed to record campaign', err?.message ?? err);
       }
-    };
-
-    // null => staff-only audience
-    const audienceUserIds = await resolveAudienceUserIds(audienceType, selectedIds);
-
-    // If deliveryType includes email, handle email sending first (externalEmails or audience-based)
-    let emailsSentCount = 0;
-    if (deliveryType === 'email' || deliveryType === 'both') {
-      let emailTargets: string[] = [];
-
-      if (audienceUserIds) {
-        const users = await User.find({ _id: { $in: audienceUserIds } }).select('email').lean();
-        emailTargets = users.map((u: any) => u.email).filter(Boolean) as string[];
-      } else {
-        const staffUsers = await User.find({ role: { $in: STAFF_ROLES } }).select('email').lean();
-        emailTargets = staffUsers.map((u: any) => u.email).filter(Boolean) as string[];
-      }
-
-      emailTargets = Array.from(new Set([...emailTargets, ...externalEmailList]));
-
-      if (emailTargets.length === 0 && deliveryType === 'email') {
-        sendSuccess(res, { sentTo: 0 }, 'No email recipients found');
-        return;
-      }
-
-      if (emailTargets.length > 0) {
-        try {
-          const mail = buildBroadcastEmail({ title, body, image, actions });
-          await emailService.sendEmail({ to: emailTargets, subject: mail.subject, text: mail.text, html: mail.html });
-          emailsSentCount = emailTargets.length;
-        } catch (err: any) {
-          const reason = err?.message || 'Unknown error';
-          console.error('[push] failed to send email recipients', err);
-          const hint = reason.includes('Greeting never received')
-            ? ' (Port/TLS mismatch — try port 465 with TLS ON, or port 587 with TLS OFF)'
-            : reason.includes('Invalid login') || reason.includes('authentication')
-              ? ' (Check username/password — Gmail requires an App Password)'
-              : '';
-          throw new AppError(`Failed to send emails: ${reason}${hint}`, 422);
-        }
-      }
-
-      if (deliveryType === 'email') {
-        await recordSentCampaign({
-          audienceType: audienceType || 'staff',
-          deliveryType: 'email',
-          emailCount: emailsSentCount,
-        });
-        sendSuccess(res, { sentTo: emailsSentCount }, 'Test broadcast emails sent');
-        return;
-      }
     }
 
-    // If deliveryType includes app or default, send in-app/web push
-    if (deliveryType === 'app' || deliveryType === 'both' || !deliveryType) {
-      if (audienceUserIds) {
-        if (audienceUserIds.length === 0) {
-          sendSuccess(res, { sentToUserCount: 0 }, 'No users found for this audience');
-          return;
-        }
-
-        const parsedActions = actions ? (() => { try { return JSON.parse(actions); } catch { return undefined; } })() : undefined;
-        // Recorded first so each inbox entry can point back to its campaign (read tracking)
-        const campaignId = new mongoose.Types.ObjectId();
-        const data: Record<string, unknown> = {
-          campaignId: String(campaignId),
-          ...(communityId ? { communityId } : {}),
-          ...(image ? { image } : {}),
-          ...(actions ? { actions } : {}),
-          ...(url ? { url } : {}),
-        };
-
-        // Every targeted user gets an inbox entry; push goes to those with registered devices
-        const result = await notificationService.broadcastNotificationToUsers(
-          audienceUserIds,
-          {
-            title,
-            body,
-            type: communityId ? 'community' : undefined,
-            data,
-          },
-          { url, image, actions: parsedActions }
-        );
-        await recordSentCampaign({
-          _id: campaignId,
-          audienceType: audienceType || 'all',
-          deliveryType: deliveryType === 'both' ? 'both' : 'app',
-          recipientCount: result.userCount,
-          pushSuccessCount: result.successCount,
-          pushFailureCount: result.failureCount,
-          emailCount: emailsSentCount,
-        });
-        sendSuccess(
-          res,
-          {
-            sentToUserCount: result.userCount,
-            pushSuccessCount: result.successCount,
-            pushFailureCount: result.failureCount,
-          },
-          'Notification sent'
-        );
-        return;
-      }
-
-      // default: staff
-      const parsedActionsStaff = req.body.actions ? (() => { try { return JSON.parse(String(req.body.actions)); } catch { return undefined; } })() : undefined;
-      const r = await notificationService.sendToStaff({ title, body, url, data: (image || req.body.actions) ? { ...(image ? { image } : {}), ...(req.body.actions ? { actions: req.body.actions } : {}) } : undefined }, { image, actions: parsedActionsStaff });
-      sendSuccess(res, { result: r }, 'Test broadcast sent to staff');
-      return;
-    }
+    sendSuccess(res, outcome.data, outcome.message);
   }
 );
 
@@ -609,13 +632,15 @@ export const sendCampaignBroadcast = asyncHandler(
 
 
 /** Legacy records (before drafts existed) have no status and are sent broadcasts. */
-const SENT_FILTER = { status: { $ne: 'draft' } };
+const SENT_FILTER = { status: { $nin: ['draft', 'scheduled', 'sending'] } };
 const DRAFT_FILTER = { status: 'draft' };
+const SCHEDULED_FILTER = { status: { $in: ['scheduled', 'sending'] } };
 
 /** Builds the list filter from query params; every param is optional. */
 const buildCampaignFilter = (q: Record<string, unknown>) => {
   const and: Record<string, unknown>[] = [];
   if (q.status === 'draft') and.push(DRAFT_FILTER);
+  else if (q.status === 'scheduled') and.push(SCHEDULED_FILTER);
   else if (q.status !== 'all') and.push(SENT_FILTER);
 
   const search = typeof q.q === 'string' ? q.q.trim() : '';
@@ -627,23 +652,47 @@ const buildCampaignFilter = (q: Record<string, unknown>) => {
     and.push({ deliveryType: q.deliveryType });
   }
   if (typeof q.audienceType === 'string' && q.audienceType.trim()) {
-    and.push({ audienceType: q.audienceType.trim() });
+    const audience = q.audienceType.trim();
+    // "All users" and "All devices" reach the same people, and older sends stored all-devices as 'all'
+    and.push({ audienceType: audience === 'all' || audience === 'all_devices' ? { $in: ['all', 'all_devices'] } : audience });
   }
   if (typeof q.createdBy === 'string' && mongoose.isValidObjectId(q.createdBy)) {
     and.push({ createdBy: new mongoose.Types.ObjectId(q.createdBy) });
   }
-  // Date range (YYYY-MM-DD, inclusive) on when the campaign was created/sent
+  // Date range on the date the list shows: sent time, scheduled time, or a draft's last save.
+  // from/to are ISO instants (the dashboard sends the admin's local day boundaries); a bare
+  // YYYY-MM-DD is read as a whole UTC day.
+  const parseBound = (v: unknown, endOfDay: boolean) => {
+    if (typeof v !== 'string' || !v.trim()) return undefined;
+    const raw = v.trim();
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? new Date(`${raw}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z`)
+      : new Date(raw);
+    return Number.isNaN(d.getTime()) ? undefined : d;
+  };
   const range: Record<string, Date> = {};
-  if (typeof q.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.from)) range.$gte = new Date(`${q.from}T00:00:00.000Z`);
-  if (typeof q.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.to)) range.$lte = new Date(`${q.to}T23:59:59.999Z`);
-  if (Object.keys(range).length) and.push({ createdAt: range });
+  const fromDate = parseBound(q.from, false);
+  const toDate = parseBound(q.to, true);
+  if (fromDate) range.$gte = fromDate;
+  if (toDate) range.$lte = toDate;
+  if (Object.keys(range).length) {
+    and.push({
+      $or: [
+        { ...DRAFT_FILTER, updatedAt: range },
+        { ...SCHEDULED_FILTER, scheduledAt: range },
+        { ...SENT_FILTER, sentAt: range },
+        // Legacy sent records without sentAt
+        { ...SENT_FILTER, sentAt: { $exists: false }, createdAt: range },
+      ],
+    });
+  }
 
   return and.length ? { $and: and } : {};
 };
 
 const toCampaignResponse = (c: any, readCount: number) => ({
   id: String(c._id),
-  status: c.status === 'draft' ? 'draft' : 'sent',
+  status: ['draft', 'scheduled', 'sending'].includes(c.status) ? c.status : 'sent',
   title: c.title,
   body: c.body,
   image: c.image ?? null,
@@ -656,6 +705,8 @@ const toCampaignResponse = (c: any, readCount: number) => ({
   communityId: c.communityId ?? null,
   scheduleDate: c.scheduleDate ?? null,
   scheduleTime: c.scheduleTime ?? null,
+  scheduledAt: c.scheduledAt ?? null,
+  lastError: c.lastError ?? null,
   recipientCount: c.recipientCount ?? 0,
   pushSuccessCount: c.pushSuccessCount ?? 0,
   pushFailureCount: c.pushFailureCount ?? 0,
@@ -664,7 +715,7 @@ const toCampaignResponse = (c: any, readCount: number) => ({
   createdBy: c.createdBy && c.createdBy._id
     ? { id: String(c.createdBy._id), fullName: c.createdBy.fullName, email: c.createdBy.email }
     : null,
-  sentAt: c.status === 'draft' ? null : c.sentAt ?? c.createdAt,
+  sentAt: ['draft', 'scheduled', 'sending'].includes(c.status) ? null : c.sentAt ?? c.createdAt,
   createdAt: c.createdAt,
   updatedAt: c.updatedAt,
 });
@@ -681,7 +732,14 @@ export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Respo
 
   const [campaigns, total] = await Promise.all([
     PushCampaign.find(filter as any)
-      .sort(req.query.status === 'draft' ? { updatedAt: -1 } : { createdAt: -1 })
+      // Drafts: last edited first; scheduled: next to go out first; otherwise newest first
+      .sort(
+        req.query.status === 'draft'
+          ? { updatedAt: -1 }
+          : req.query.status === 'scheduled'
+            ? { scheduledAt: 1 }
+            : { createdAt: -1 }
+      )
       .skip((page - 1) * limit)
       .limit(limit)
       .populate('createdBy', 'fullName email')
@@ -689,7 +747,9 @@ export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Respo
     PushCampaign.countDocuments(filter as any),
   ]);
 
-  const ids = campaigns.filter((c: any) => c.status !== 'draft').map((c) => String(c._id));
+  const ids = campaigns
+    .filter((c: any) => !['draft', 'scheduled', 'sending'].includes(c.status))
+    .map((c) => String(c._id));
   const readRows = ids.length
     ? await Notification.aggregate<{ _id: string; count: number }>([
         { $match: { 'data.campaignId': { $in: ids }, isRead: true } },
@@ -713,12 +773,13 @@ export const getPushCampaigns = asyncHandler(async (req: AuthRequest, res: Respo
  * GET /v1/push-notifications/campaigns/stats
  */
 export const getPushCampaignStats = asyncHandler(async (_req: AuthRequest, res: Response) => {
-  const [sentAgg, draftCount, senderIds] = await Promise.all([
+  const [sentAgg, draftCount, scheduledCount, senderIds] = await Promise.all([
     PushCampaign.aggregate<{ _id: null; count: number; recipients: number; emails: number }>([
       { $match: SENT_FILTER },
       { $group: { _id: null, count: { $sum: 1 }, recipients: { $sum: { $ifNull: ['$recipientCount', 0] } }, emails: { $sum: { $ifNull: ['$emailCount', 0] } } } },
     ]),
     PushCampaign.countDocuments(DRAFT_FILTER as any),
+    PushCampaign.countDocuments(SCHEDULED_FILTER as any),
     PushCampaign.distinct('createdBy'),
   ]);
 
@@ -735,6 +796,7 @@ export const getPushCampaignStats = asyncHandler(async (_req: AuthRequest, res: 
     {
       totalSent: sent.count,
       drafts: draftCount,
+      scheduled: scheduledCount,
       totalRecipients: sent.recipients,
       totalEmails: sent.emails,
       totalRead: readCount,
@@ -756,7 +818,7 @@ export const getPushCampaignById = asyncHandler(async (req: AuthRequest, res: Re
   if (!mongoose.isValidObjectId(id)) throw new AppError('Campaign not found', 404);
   const c = await PushCampaign.findById(id).populate('createdBy', 'fullName email').lean();
   if (!c) throw new AppError('Campaign not found', 404);
-  const readCount = c.status === 'draft'
+  const readCount = ['draft', 'scheduled', 'sending'].includes(c.status)
     ? 0
     : await Notification.countDocuments({ 'data.campaignId': String(c._id), isRead: true });
   sendSuccess(res, toCampaignResponse(c, readCount), 'Push campaign retrieved');
@@ -820,13 +882,107 @@ export const updatePushDraft = asyncHandler(async (req: AuthRequest, res: Respon
     else set[k] = v;
   });
 
+  // Saving a scheduled campaign as a draft takes it off the schedule
+  set.status = 'draft';
+  unset.scheduledAt = 1;
+  unset.lastError = 1;
   const draft = await PushCampaign.findOneAndUpdate(
-    { _id: id, status: 'draft' },
-    { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+    { _id: id, status: { $in: ['draft', 'scheduled'] } },
+    { $set: set, $unset: unset },
     { returnDocument: 'after' }
   );
   if (!draft) throw new AppError('Draft not found', 404);
   sendSuccess(res, toDraftResponse(draft), 'Draft updated');
+});
+
+const MAX_SCHEDULE_AHEAD_MS = 365 * 24 * 60 * 60 * 1000;
+
+/**
+ * Schedule a campaign to go out later. Creates a new one, or schedules / reschedules the draft
+ * or scheduled campaign named by draftId.
+ * POST /v1/push-notifications/scheduled
+ */
+export const schedulePushCampaign = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const fields = draftFieldsFromBody(req.body);
+  if (!fields.title || !fields.body) throw new AppError('Title and message are required', 400);
+  if (fields.audienceType === 'selected_users' && fields.selectedUserIds.length === 0) {
+    throw new AppError('Select at least one user', 400);
+  }
+
+  const scheduledAt = new Date(String(req.body.scheduledAt ?? ''));
+  if (Number.isNaN(scheduledAt.getTime())) throw new AppError('Pick a valid date and time', 400);
+  // A minute of slack for clock drift and the time it took to submit the form
+  if (scheduledAt.getTime() < Date.now() - 60 * 1000) throw new AppError('The scheduled time is in the past', 400);
+  if (scheduledAt.getTime() > Date.now() + MAX_SCHEDULE_AHEAD_MS) {
+    throw new AppError('Notifications can be scheduled up to a year ahead', 400);
+  }
+
+  const set: Record<string, unknown> = { status: 'scheduled', scheduledAt, updatedBy: req.user?.id };
+  const unset: Record<string, 1> = { lastError: 1 };
+  Object.entries(fields).forEach(([k, v]) => {
+    if (v === undefined) unset[k] = 1;
+    else set[k] = v;
+  });
+
+  const { draftId } = req.body as { draftId?: string };
+  let campaign =
+    draftId && mongoose.isValidObjectId(draftId)
+      ? await PushCampaign.findOneAndUpdate(
+          { _id: draftId, status: { $in: ['draft', 'scheduled'] } },
+          { $set: set, $unset: unset },
+          { returnDocument: 'after' }
+        )
+      : null;
+  if (!campaign) {
+    campaign = await PushCampaign.create({ ...set, createdBy: req.user?.id });
+  }
+
+  sendSuccess(res, { id: String(campaign._id), status: 'scheduled', scheduledAt }, 'Notification scheduled', 201);
+});
+
+/**
+ * Edit a sent campaign's content (title, message, image, buttons).
+ * Updates the history record and every recipient's in-app inbox entry. Pushes and emails
+ * already delivered to devices/mailboxes can't be changed, and the audience is fixed.
+ * PUT /v1/push-notifications/campaigns/:id
+ */
+export const updateSentPushCampaign = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw new AppError('Notification not found', 404);
+
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const title = str(req.body.title);
+  const body = str(req.body.body);
+  if (!title || !body) throw new AppError('Title and message are required', 400);
+  const optional = { image: str(req.body.image), url: str(req.body.url), actions: str(req.body.actions) };
+
+  const set: Record<string, unknown> = { title, body, updatedBy: req.user?.id };
+  const unset: Record<string, 1> = {};
+  Object.entries(optional).forEach(([k, v]) => {
+    if (v === undefined) unset[k] = 1;
+    else set[k] = v;
+  });
+
+  const campaign = await PushCampaign.findOneAndUpdate(
+    { _id: id, ...SENT_FILTER } as any,
+    { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+    { returnDocument: 'after' }
+  );
+  if (!campaign) throw new AppError('Notification not found', 404);
+
+  // Inbox entries keep image/actions/url under data
+  const inboxSet: Record<string, unknown> = { title, body };
+  const inboxUnset: Record<string, 1> = {};
+  Object.entries(optional).forEach(([k, v]) => {
+    if (v === undefined) inboxUnset[`data.${k}`] = 1;
+    else inboxSet[`data.${k}`] = v;
+  });
+  const inbox = await Notification.updateMany(
+    { 'data.campaignId': String(campaign._id) },
+    { $set: inboxSet, ...(Object.keys(inboxUnset).length ? { $unset: inboxUnset } : {}) }
+  );
+
+  sendSuccess(res, { id: String(campaign._id), inboxUpdated: inbox.modifiedCount }, 'Notification updated');
 });
 
 /**
