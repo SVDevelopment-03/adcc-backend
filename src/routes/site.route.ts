@@ -16,6 +16,8 @@ import {
   updateCustomPage,
   updatePageRoute,
   updateRedirect,
+  trashCustomPage,
+  restoreCustomPage,
 } from '@/controllers/site.controller';
 import {
   customPageBodySchema,
@@ -39,6 +41,9 @@ router.get('/pages', ...staff, listCustomPages);
 router.post('/pages', ...staff, validate(customPageBodySchema), createCustomPage);
 router.get('/pages/:id', ...staff, validateParams(idParamsSchema), getCustomPage);
 router.put('/pages/:id', ...staff, validateParams(idParamsSchema), validate(customPageBodySchema), updateCustomPage);
+router.post('/pages/:id/trash', ...staff, validateParams(idParamsSchema), trashCustomPage);
+router.post('/pages/:id/restore', ...staff, validateParams(idParamsSchema), restoreCustomPage);
+// Permanent delete; the page must be in Trash first.
 router.delete('/pages/:id', ...staff, validateParams(idParamsSchema), deleteCustomPage);
 
 // URLs of the built-in pages

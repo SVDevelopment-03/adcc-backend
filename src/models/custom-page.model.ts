@@ -5,7 +5,10 @@ export interface ICustomPage extends Document {
   slug: string;
   titleEn: string;
   titleAr: string;
-  status: 'draft' | 'published';
+  /** 'trash' = soft-deleted: hidden from the site, restorable from Pages → Trash. */
+  status: 'draft' | 'published' | 'trash';
+  /** When the page was moved to Trash (null otherwise). */
+  trashedAt?: Date | null;
   seoTitleEn: string;
   seoTitleAr: string;
   seoDescriptionEn: string;
@@ -23,7 +26,8 @@ const CustomPageSchema = new Schema<ICustomPage>(
     slug: { type: String, required: true, trim: true, lowercase: true, unique: true },
     titleEn: { type: String, required: true, trim: true },
     titleAr: { type: String, default: '', trim: true },
-    status: { type: String, enum: ['draft', 'published'], default: 'draft' },
+    status: { type: String, enum: ['draft', 'published', 'trash'], default: 'draft' },
+    trashedAt: { type: Date, default: null },
     seoTitleEn: { type: String, default: '' },
     seoTitleAr: { type: String, default: '' },
     seoDescriptionEn: { type: String, default: '' },

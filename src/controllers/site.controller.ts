@@ -83,11 +83,19 @@ const checkPagePath = async (
     }
   }
 
-  const customPages = await CustomPage.find().select('slug').lean();
+  // Trashed pages keep their URL reserved so they can be restored as they were.
+  const customPages = await CustomPage.find().select('slug status').lean();
   for (const page of customPages) {
     if (!isBuiltIn && owner.customId && String(page._id) === owner.customId) continue;
     const clash = isBuiltIn ? firstSegment(page.slug) === first : page.slug === path;
-    if (clash) throw new AppError(`"${page.slug}" is already used by another page.`, 409);
+    if (!clash) continue;
+    if (page.status === 'trash') {
+      throw new AppError(
+        `"${page.slug}" is used by a page in Trash. Delete that page permanently, or restore it and change its URL, first.`,
+        409
+      );
+    }
+    throw new AppError(`"${page.slug}" is already used by another page.`, 409);
   }
 
   const currentPath = isBuiltIn
@@ -156,7 +164,7 @@ export const getPublishedPage = asyncHandler(async (req: Request, res: Response)
 
 export const listCustomPages = asyncHandler(async (_req: Request, res: Response) => {
   const pages = await CustomPage.find()
-    .select('slug titleEn titleAr status updatedAt createdAt')
+    .select('slug titleEn titleAr status trashedAt updatedAt createdAt')
     .sort({ updatedAt: -1 })
     .lean();
   sendSuccess(res, pages, 'Pages fetched successfully', 200);
@@ -185,6 +193,9 @@ export const updateCustomPage = asyncHandler(async (req: AuthRequest, res: Respo
   const id = String(req.params.id);
   const existing = await CustomPage.findById(id).lean();
   if (!existing) throw new AppError('Page not found', 404);
+  if (existing.status === 'trash') {
+    throw new AppError('This page is in Trash. Restore it before editing.', 409);
+  }
 
   const slug = validPagePath(req.body.slug);
   const removable = await checkPagePath(slug, { customId: id });
@@ -204,10 +215,45 @@ export const updateCustomPage = asyncHandler(async (req: AuthRequest, res: Respo
   sendSuccess(res, { page, redirectAdded }, 'Page saved successfully', 200);
 });
 
+/** Move a page to Trash: it disappears from the site but can be restored. */
+export const trashCustomPage = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const page = await CustomPage.findOneAndUpdate(
+    { _id: req.params.id, status: { $ne: 'trash' } },
+    { $set: { status: 'trash', trashedAt: new Date(), updatedBy: req.user?.id } },
+    { new: true }
+  ).lean();
+  if (!page) {
+    const exists = await CustomPage.exists({ _id: req.params.id });
+    throw new AppError(exists ? 'This page is already in Trash' : 'Page not found', exists ? 409 : 404);
+  }
+  sendSuccess(res, page, 'Page moved to Trash', 200);
+});
+
+/** Bring a page back from Trash as a draft, so nothing goes live by surprise. */
+export const restoreCustomPage = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const page = await CustomPage.findOneAndUpdate(
+    { _id: req.params.id, status: 'trash' },
+    { $set: { status: 'draft', trashedAt: null, updatedBy: req.user?.id } },
+    { new: true }
+  ).lean();
+  if (!page) {
+    const exists = await CustomPage.exists({ _id: req.params.id });
+    throw new AppError(exists ? 'This page is not in Trash' : 'Page not found', exists ? 409 : 404);
+  }
+  sendSuccess(res, page, 'Page restored as a draft', 200);
+});
+
+/** Permanently delete a page. Only pages already in Trash can be deleted. */
 export const deleteCustomPage = asyncHandler(async (req: Request, res: Response) => {
-  const page = await CustomPage.findByIdAndDelete(req.params.id).lean();
-  if (!page) throw new AppError('Page not found', 404);
-  sendSuccess(res, null, 'Page deleted successfully', 200);
+  const page = await CustomPage.findOneAndDelete({ _id: req.params.id, status: 'trash' }).lean();
+  if (!page) {
+    const exists = await CustomPage.exists({ _id: req.params.id });
+    throw new AppError(
+      exists ? 'Move the page to Trash before deleting it permanently.' : 'Page not found',
+      exists ? 409 : 404
+    );
+  }
+  sendSuccess(res, null, 'Page deleted permanently', 200);
 });
 
 /* ─── Built-in page URLs (dashboard) ─────────────────────────────────────── */
