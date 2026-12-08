@@ -100,6 +100,12 @@ export interface IEvent extends Document {
   raceTracks?: IEventRaceTrack[];
   /** Shared by every occurrence of a repeating event (e.g. a weekly ride), created together. */
   seriesId?: mongoose.Types.ObjectId | null;
+  /**
+   * Auto-repeat weekly (e.g. "She Rides" every Thursday): once this occurrence's
+   * day arrives, a copy is created for 7 days later and the flag moves to the copy.
+   * Only the latest occurrence of a chain carries it; turn it off there to stop.
+   */
+  repeatWeekly?: boolean;
   galleryImages?: string[];
   publishedNotificationSentAt?: Date | null;
   resultsNotificationSentAt?: Date | null;
@@ -313,6 +319,7 @@ const EventSchema = new Schema(
     reminder1hSentAt: { type: Date, default: null },
     communityNotificationSentAt: { type: Date, default: null },
     seriesId: { type: Schema.Types.ObjectId, default: null, index: true },
+    repeatWeekly: { type: Boolean, default: false, index: true },
     difficulty: {
       type: String,
       trim: true,

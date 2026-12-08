@@ -318,6 +318,8 @@ export const updateEventSchema = z
     isPurposeBased: booleanField().optional(),
     // No default: leaving it out of a PATCH must not flip an internal event back to external
     isInternal: booleanField().optional(),
+    // Auto-create next week's copy when this occurrence's day arrives (no default, see above)
+    repeatWeekly: booleanField().optional(),
     raceTracks: raceTracksSchema.optional(),
     galleryImages: z.preprocess(jsonOrValue, z.array(z.string().url('Invalid image URL'))).optional()
 
