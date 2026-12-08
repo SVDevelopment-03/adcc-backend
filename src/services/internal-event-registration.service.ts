@@ -87,7 +87,10 @@ export const findOrCreateUserByPhone = async (details: WebsiteRegistrantDetails)
     if (raced) return raced;
     // The email was taken in the meantime: create the profile without it
     if (error.keyPattern?.email) return User.create(profile);
-    throw error;
+    // Any other unique index (e.g. a non-sparse firebaseUid index) is a server
+    // fault, not "already registered": don't let it surface as a bare 409.
+    console.error('[event-lead] could not create website user', error.keyPattern, error);
+    throw new AppError('We could not complete your registration. Please try again later.', 500);
   }
 };
 

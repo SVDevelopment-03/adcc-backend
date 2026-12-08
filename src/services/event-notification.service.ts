@@ -4,6 +4,11 @@ import EventResult from '@/models/eventResult.model';
 import User from '@/models/user.model';
 import AppConfig from '@/models/app-config.model';
 import notificationService from '@/services/notification.service';
+import {
+  sendEventCancelledByClubEmails,
+  sendEventReminderEmails,
+  sendEventResultsEmails,
+} from '@/services/participation-email.service';
 
 const REMINDER_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 const REMINDER_WINDOW_MS = 5 * 60 * 1000;
@@ -88,6 +93,7 @@ export async function notifyEventResultsPublished(eventId: string): Promise<bool
   const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}/results`);
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { resultsNotificationSentAt: new Date() } });
+    void sendEventResultsEmails(eventId);
   }
   return sent;
 }
@@ -103,6 +109,7 @@ export async function notifyEventCancelled(eventId: string): Promise<boolean> {
   const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}`);
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { cancelledNotificationSentAt: new Date() } });
+    void sendEventCancelledByClubEmails(eventId);
   }
   return sent;
 }
@@ -157,6 +164,7 @@ export async function sweepEventReminders(): Promise<void> {
       );
       if (sent) {
         await Event.updateOne({ _id: event._id }, { $set: { reminder24hSentAt: new Date() } });
+        void sendEventReminderEmails(String(event._id), '24h');
       }
     }
 
@@ -170,6 +178,7 @@ export async function sweepEventReminders(): Promise<void> {
       );
       if (sent) {
         await Event.updateOne({ _id: event._id }, { $set: { reminder1hSentAt: new Date() } });
+        void sendEventReminderEmails(String(event._id), '1h');
       }
     }
   }
