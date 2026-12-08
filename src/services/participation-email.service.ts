@@ -2,6 +2,9 @@ import dayjs from 'dayjs';
 import { createEvent as createIcsEvent } from 'ics';
 import Challenge from '@/models/challenge.model';
 import User from '@/models/user.model';
+import Event from '@/models/event.model';
+import EventResult from '@/models/eventResult.model';
+import EventLead from '@/models/event-lead.model';
 import emailService from '@/services/email.service';
 import { announcementEmail } from '@/services/emailTemplates';
 
@@ -18,17 +21,22 @@ const getSiteUrl = () => (process.env.FRONTEND_BASE_URL || 'https://adcyclingclu
 
 const formatDate = (d?: Date | string | null, format = 'dddd, D MMMM YYYY') => (d ? dayjs(d).format(format) : '');
 
+/** Send to this address/name instead of the ones on the user's profile. */
+type Recipient = { email?: string | null; name?: string | null };
+
 async function sendToUser(
   tag: string,
   userId: string,
-  build: (name: string) => { mail: MailVars; attachments?: Attachment[] }
+  build: (name: string) => { mail: MailVars; attachments?: Attachment[] },
+  recipient?: Recipient
 ): Promise<void> {
   try {
     const user = await User.findById(userId).select('fullName email').lean();
-    const email = (user as any)?.email as string | undefined;
+    const email = recipient?.email?.trim() || ((user as any)?.email as string | undefined);
     if (!email) return;
 
-    const { mail: vars, attachments } = build((user as any)?.fullName?.trim() || 'Member');
+    const name = recipient?.name?.trim() || (user as any)?.fullName?.trim() || 'Member';
+    const { mail: vars, attachments } = build(name);
     const mail = announcementEmail(vars);
     await emailService.sendEmail({ to: [email], subject: mail.subject, text: mail.text, html: mail.html, attachments });
   } catch (err: any) {
@@ -84,7 +92,12 @@ type EventInfo = {
 
 const eventUrl = (event: EventInfo) => `${getSiteUrl()}/events/${encodeURIComponent(String(event.slug || event._id))}`;
 
-export function sendEventRegistrationEmail(params: { userId: string; event: EventInfo }): Promise<void> {
+export function sendEventRegistrationEmail(params: {
+  userId: string;
+  event: EventInfo;
+  /** Website form: the address/name the registrant typed, which may differ from their profile. */
+  recipient?: Recipient;
+}): Promise<void> {
   const { event } = params;
   const title = event.title || 'Event';
   return sendToUser('event registration', params.userId, (name) => {
@@ -112,8 +125,136 @@ export function sendEventRegistrationEmail(params: { userId: string; event: Even
         actions: [{ title: 'View event', action: eventUrl(event) }],
       },
     };
-  });
+  }, params.recipient);
 }
+
+/**
+ * Email every participant of an event (alongside the app's push for reminders,
+ * cancellation and results), so riders who registered on the website and don't
+ * have the app hear about it too. One email per rider, best-effort.
+ *
+ * Address: the profile email, or else the one typed on the website registration
+ * form (it isn't saved on the profile when another account already holds it).
+ */
+export async function sendEventParticipantsEmail(params: {
+  tag: string;
+  eventId: string;
+  statuses?: Array<'joined' | 'checked_in' | 'no_show' | 'completed'>;
+  build: (name: string, event: EventInfo) => MailVars;
+}): Promise<number> {
+  try {
+    const event = (await Event.findById(params.eventId)
+      .select('title slug eventDate eventTime address description')
+      .lean()) as EventInfo | null;
+    if (!event) return 0;
+
+    const statuses = params.statuses ?? (['joined', 'checked_in', 'no_show', 'completed'] as const);
+    const rows = await EventResult.find({ eventId: params.eventId, status: { $in: statuses } }).select('userId').lean();
+    const userIds = Array.from(new Set(rows.map((r: any) => String(r.userId))));
+    if (userIds.length === 0) return 0;
+
+    const [users, leads] = await Promise.all([
+      User.find({ _id: { $in: userIds } }).select('fullName email').lean(),
+      EventLead.find({ eventId: params.eventId, userId: { $in: userIds } })
+        .select('userId email firstName lastName createdAt')
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+    const leadByUser = new Map<string, any>();
+    for (const lead of leads as any[]) {
+      if (!leadByUser.has(String(lead.userId))) leadByUser.set(String(lead.userId), lead);
+    }
+
+    let sent = 0;
+    for (const user of users as any[]) {
+      const lead = leadByUser.get(String(user._id));
+      const email = (user.email || lead?.email || '').trim();
+      if (!email) continue;
+      const name =
+        user.fullName?.trim() || [lead?.firstName, lead?.lastName].filter(Boolean).join(' ').trim() || 'Member';
+      try {
+        const mail = announcementEmail(params.build(name, event));
+        await emailService.sendEmail({ to: [email], subject: mail.subject, text: mail.text, html: mail.html });
+        sent += 1;
+      } catch (err: any) {
+        console.error(`[participation-email] ${params.tag} failed for ${String(user._id)}`, err?.message ?? err);
+      }
+    }
+    return sent;
+  } catch (err: any) {
+    console.error(`[participation-email] ${params.tag} failed`, err?.message ?? err);
+    return 0;
+  }
+}
+
+const eventWhen = (event: EventInfo) =>
+  event.eventDate ? `${formatDate(event.eventDate)}${event.eventTime ? `, ${event.eventTime}` : ''}` : '';
+
+export const sendEventReminderEmails = (eventId: string, kind: '24h' | '1h') =>
+  sendEventParticipantsEmail({
+    tag: `event reminder ${kind}`,
+    eventId,
+    build: (name, event) => {
+      const title = event.title || 'Event';
+      return {
+        label: 'Event reminder',
+        title: kind === '24h' ? `Tomorrow: ${title}` : `Starting in 1 hour: ${title}`,
+        body: [
+          `Hi ${name},`,
+          kind === '24h'
+            ? `A reminder that ${title} is tomorrow. Don't forget your helmet and gear!`
+            : `${title} starts in 1 hour. Please head to the check-in point now.`,
+          [eventWhen(event) && `Date: ${eventWhen(event)}`, event.address && `Location: ${event.address}`]
+            .filter(Boolean)
+            .join('\n'),
+          kind === '24h'
+            ? "Can't make it? Please cancel your registration from the event page in the DARRAJA app so your place can go to another rider."
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        actions: [{ title: 'View event', action: eventUrl(event) }],
+      };
+    },
+  });
+
+export const sendEventCancelledByClubEmails = (eventId: string) =>
+  sendEventParticipantsEmail({
+    tag: 'event cancelled by club',
+    eventId,
+    statuses: ['joined', 'checked_in'],
+    build: (name, event) => {
+      const title = event.title || 'Event';
+      return {
+        label: 'Event update',
+        title: `Event cancelled: ${title}`,
+        body: [
+          `Hi ${name},`,
+          `We're sorry to let you know that ${title}${event.eventDate ? ` on ${formatDate(event.eventDate)}` : ''} has been cancelled. We apologise for the inconvenience.`,
+          'Your registration has been closed automatically; there is nothing you need to do.',
+        ].join('\n\n'),
+        actions: [{ title: 'Browse other events', action: `${getSiteUrl()}/events` }],
+      };
+    },
+  });
+
+export const sendEventResultsEmails = (eventId: string) =>
+  sendEventParticipantsEmail({
+    tag: 'event results',
+    eventId,
+    build: (name, event) => {
+      const title = event.title || 'Event';
+      return {
+        label: 'Event results',
+        title: `Results are in: ${title}`,
+        body: [
+          `Hi ${name},`,
+          `Thanks for riding ${title}! The results have been published. Check your ranking and time on the results page.`,
+        ].join('\n\n'),
+        actions: [{ title: 'View results', action: `${eventUrl(event)}/results` }],
+      };
+    },
+  });
 
 export function sendEventCancellationEmail(params: {
   userId: string;

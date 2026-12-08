@@ -15,6 +15,8 @@ import {
   isRegisteredForEvent,
   registerUserForEvent,
 } from '@/services/internal-event-registration.service';
+import { sendEventRegistrationEmail } from '@/services/participation-email.service';
+import { notifyEventRegistrationConfirmed } from '@/services/event-notification.service';
 
 // Same rule the public page uses: an Open event whose date has passed reads as Closed.
 const REGISTRATION_CLOSED_STATUSES = ['Draft', 'Disabled', 'Cancelled', 'Archived', 'Closed', 'Completed'];
@@ -88,6 +90,15 @@ export const createEventLead = asyncHandler(async (req: Request, res: Response) 
     await EventLead.deleteOne({ _id: lead._id });
     throw error;
   }
+
+  // Same confirmation email (with calendar file) the app's Join sends, to the
+  // address typed on the form. Best-effort: never fails the registration.
+  void notifyEventRegistrationConfirmed({ eventId: String(eventId), userId: String(userId) });
+  void sendEventRegistrationEmail({
+    userId: String(userId),
+    event,
+    recipient: { email: rest.email, name: `${rest.firstName} ${rest.lastName}` },
+  });
 
   sendSuccess(res, { id: lead._id }, 'Your registration has been received.', 201);
 });
