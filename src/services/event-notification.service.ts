@@ -1,9 +1,9 @@
-import dayjs from 'dayjs';
 import Event from '@/models/event.model';
 import EventResult from '@/models/eventResult.model';
 import User from '@/models/user.model';
 import AppConfig from '@/models/app-config.model';
 import notificationService from '@/services/notification.service';
+import { getUaeStartDate, formatUaeDateTime } from '@/utils/event-date';
 import {
   sendEventCancelledByClubEmails,
   sendEventReminderEmails,
@@ -15,23 +15,14 @@ const REMINDER_WINDOW_MS = 5 * 60 * 1000;
 
 const STARTED_FLAG = Symbol.for('adcc.eventNotificationSchedulerStarted');
 
-function getEventStartDate(eventDate?: Date | string, eventTime?: string): Date | null {
-  if (!eventDate) return null;
-
-  const datePart = dayjs(eventDate).format('YYYY-MM-DD');
-  if (!datePart || !eventTime) {
-    const fallback = new Date(eventDate);
-    return Number.isNaN(fallback.getTime()) ? null : fallback;
-  }
-
-  const start = new Date(`${datePart}T${eventTime}:00`);
-  return Number.isNaN(start.getTime()) ? new Date(eventDate) : start;
-}
+/** Event date + start time are UAE time; see getUaeStartDate. */
+const getEventStartDate = (eventDate?: Date | string, eventTime?: string): Date | null =>
+  getUaeStartDate(eventDate, eventTime);
 
 function formatEventTime(eventDate?: Date | string, eventTime?: string): string {
   const start = getEventStartDate(eventDate, eventTime);
   if (!start) return '';
-  return start.toLocaleString();
+  return formatUaeDateTime(start);
 }
 
 async function getAllUserIds(): Promise<string[]> {
