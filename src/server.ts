@@ -25,6 +25,7 @@ import { startEventNotificationScheduler } from './services/event-notification.s
 import { startChallengeNotificationScheduler } from './services/challenge-notification.service';
 import { startCommunityRideNotificationScheduler } from './services/community-ride-notification.service';
 import { startScheduledPushScheduler } from './services/scheduled-push.service';
+import { startEventRecurrenceScheduler } from './services/event-recurrence.service';
 import { seedDefaultLookups, warmAllLookupCaches } from './services/lookup.service';
 
 const app = express();
@@ -83,6 +84,7 @@ const corsOptions: cors.CorsOptions = {
     startChallengeNotificationScheduler();
     startCommunityRideNotificationScheduler();
     startScheduledPushScheduler();
+    startEventRecurrenceScheduler();
   };
 
   const startNotificationSchedulersWhenDbReady = () => {

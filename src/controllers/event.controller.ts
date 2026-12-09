@@ -1276,7 +1276,7 @@ export const cancelEvent = asyncHandler(async (req: AuthRequest, res: Response) 
 /** Fields that belong to one event's run, not to its setup: never copied. */
 const NON_DUPLICATED_EVENT_FIELDS = [
   '_id', 'id', '__v', 'slug', 'createdAt', 'updatedAt', 'createdBy',
-  'currentParticipants', 'seriesId', 'galleryImages',
+  'currentParticipants', 'seriesId', 'repeatWeekly', 'galleryImages',
   'publishedNotificationSentAt', 'resultsNotificationSentAt', 'cancelledNotificationSentAt',
   'reminder24hSentAt', 'reminder1hSentAt', 'communityNotificationSentAt',
   'deletedAt', 'deletedBy',
