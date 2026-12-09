@@ -127,6 +127,7 @@
         "no_joined_users_no_show": "No joined participants found to mark as no-show",
         "past_date_not_allowed": "Event date cannot be in the past",
         "join_not_available": "Registration is not open for this event",
+        "full_capacity": "Sorry, this event is full",
         "cannot_reopen_past_event": "Cannot reopen registration for an event that has already passed"
     },
     "challenge": {
