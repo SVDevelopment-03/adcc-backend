@@ -2,23 +2,14 @@ import CommunityRide from '@/models/community-ride.model';
 import CommunityRideParticipation from '@/models/community-ride-participation.model';
 import User from '@/models/user.model';
 import notificationService from '@/services/notification.service';
+import { getUaeStartDate } from '@/utils/event-date';
 
 const REMINDER_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 const REMINDER_WINDOW_MS = 5 * 60 * 1000;
 const STARTED_FLAG = Symbol.for('adcc.communityRideNotificationSchedulerStarted');
 
-function getRideStartDate(date?: Date | string, time?: string): Date | null {
-  if (!date) return null;
-
-  const rideDate = date instanceof Date ? date : new Date(date);
-  if (Number.isNaN(rideDate.getTime())) return null;
-
-  if (!time) return rideDate;
-
-  const datePart = rideDate.toISOString().slice(0, 10);
-  const start = new Date(`${datePart}T${time}:00`);
-  return Number.isNaN(start.getTime()) ? rideDate : start;
-}
+/** Ride date + start time are UAE time; see getUaeStartDate. */
+const getRideStartDate = (date?: Date | string, time?: string): Date | null => getUaeStartDate(date, time);
 
 async function getAllUserIds(): Promise<string[]> {
   const users = await User.find({}).select('_id').lean();
