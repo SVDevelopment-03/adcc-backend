@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { t } from "@/utils/i18n";
 import Event, { type IEventRaceTrack } from '@/models/event.model';
 import EventResult from '@/models/eventResult.model';
+import { reserveEventSlot, releaseEventSlot, syncFullStatusWithLimit } from '@/services/event-capacity.service';
 import Track from '@/models/track.model';
 import User from '@/models/user.model';
 import { parseTimeToSeconds } from '@/utils/event-results.util';
@@ -1021,6 +1022,15 @@ export const updateEvent = asyncHandler(async (req: AuthRequest, res: Response) 
     throw new AppError(t(lang, "event.not_found"), 404);
   }
 
+  // Max Participants changed without the admin picking a status: Full <-> Open to match
+  const limitChanged = Number(previousEvent?.maxParticipants || 0) !== Number(event.maxParticipants || 0);
+  const statusUntouched = updateData.status === undefined || updateData.status === previousEvent?.status;
+  if (limitChanged && statusUntouched) {
+    await syncFullStatusWithLimit(event._id as any);
+    const synced = await Event.findById(event._id).select('status').lean();
+    if (synced) event.status = synced.status;
+  }
+
   if (updateData.status === 'Open' && previousEvent?.status !== 'Open') {
     void notifyEventPublished(String(event._id));
     if (event.communityId) {
@@ -1446,18 +1456,25 @@ export const joinEvent = asyncHandler(async (req: AuthRequest, res: Response) =>
       throw new AppError(t(lang, "event.completed"), 400);
     }
 
-    if (!eventJoin.participantCode) {
-      eventJoin.participantCode = await generateParticipantCode(String(eventId));
+    // Take a slot first: refused when Max Participants is reached
+    if (!(await reserveEventSlot(eventId))) {
+      throw new AppError(t(lang, 'event.full_capacity'), 400);
     }
+    try {
+      if (!eventJoin.participantCode) {
+        eventJoin.participantCode = await generateParticipantCode(String(eventId));
+      }
 
-    eventJoin.set({
-      status: 'joined',
-      checkedInAt: null,
-      noShowAt: null,
-    });
-    await eventJoin.save();
-
-    await Event.updateOne({ _id: eventId }, { $inc: { currentParticipants: 1 } });
+      eventJoin.set({
+        status: 'joined',
+        checkedInAt: null,
+        noShowAt: null,
+      });
+      await eventJoin.save();
+    } catch (error) {
+      await releaseEventSlot(eventId);
+      throw error;
+    }
 
     await incrementStatsOnJoin(userId);
 
@@ -1480,14 +1497,22 @@ export const joinEvent = asyncHandler(async (req: AuthRequest, res: Response) =>
     );
   }
 
-  const eventData = await EventResult.create({
-    eventId,
-    userId,
-    status: 'joined',
-    participantCode: await generateParticipantCode(String(eventId)),
-  });
-
-  await Event.updateOne({ _id: eventId }, { $inc: { currentParticipants: 1 } });
+  // Take a slot first: refused when Max Participants is reached
+  if (!(await reserveEventSlot(eventId))) {
+    throw new AppError(t(lang, 'event.full_capacity'), 400);
+  }
+  let eventData;
+  try {
+    eventData = await EventResult.create({
+      eventId,
+      userId,
+      status: 'joined',
+      participantCode: await generateParticipantCode(String(eventId)),
+    });
+  } catch (error) {
+    await releaseEventSlot(eventId);
+    throw error;
+  }
 
   await incrementStatsOnJoin(userId);
 
@@ -1770,10 +1795,7 @@ export const removeEventParticipant = asyncHandler(async (req: AuthRequest, res:
   await EventResult.deleteOne({ _id: eventResult._id });
 
   if (['joined', 'checked_in', 'no_show'].includes(eventResult.status)) {
-    await Event.updateOne(
-      { _id: eventId, currentParticipants: { $gt: 0 } },
-      { $inc: { currentParticipants: -1 } }
-    );
+    await releaseEventSlot(eventId);
     await decrementStatsOnCancel(userId);
   }
 
@@ -2093,10 +2115,7 @@ export const cancelRegistration = asyncHandler(async (req: AuthRequest, res: Res
   await event.save();
 
   if (['joined', 'checked_in', 'no_show'].includes(previousStatus)) {
-    await Event.updateOne(
-      { _id: eventId, currentParticipants: { $gt: 0 } },
-      { $inc: { currentParticipants: -1 } }
-    );
+    await releaseEventSlot(String(eventId));
   }
 
 

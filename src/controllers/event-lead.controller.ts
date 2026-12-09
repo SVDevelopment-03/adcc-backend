@@ -14,12 +14,14 @@ import {
   findOrCreateUserByPhone,
   isRegisteredForEvent,
   registerUserForEvent,
+  EVENT_FULL_MESSAGE,
 } from '@/services/internal-event-registration.service';
+import { isEventFull } from '@/services/event-capacity.service';
 import { sendEventRegistrationEmail } from '@/services/participation-email.service';
 import { notifyEventRegistrationConfirmed } from '@/services/event-notification.service';
 
 // Same rule the public page uses: an Open event whose date has passed reads as Closed.
-const REGISTRATION_CLOSED_STATUSES = ['Draft', 'Disabled', 'Cancelled', 'Archived', 'Closed', 'Completed'];
+const REGISTRATION_CLOSED_STATUSES = ['Draft', 'Disabled', 'Cancelled', 'Archived', 'Closed', 'Completed', 'Full'];
 
 const paramValue = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? '';
 
@@ -47,6 +49,11 @@ export const createEventLead = asyncHandler(async (req: Request, res: Response) 
   const event = await findInternalEvent(paramValue(req.params.eventId));
 
   const status = getEffectiveEventStatus(event.eventDate, event.status) ?? '';
+  // Full (by status or by count) is checked before any profile is created;
+  // registerUserForEvent still takes the slot atomically.
+  if (status === 'Full' || isEventFull(event)) {
+    throw new AppError(EVENT_FULL_MESSAGE, 400);
+  }
   if (REGISTRATION_CLOSED_STATUSES.includes(status)) {
     throw new AppError('Registration for this event is closed', 400);
   }

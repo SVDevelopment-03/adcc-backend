@@ -2,11 +2,14 @@ import mongoose from 'mongoose';
 import { parsePhoneNumberFromString } from 'libphonenumber-js';
 import User, { type IUser } from '@/models/user.model';
 import EventResult from '@/models/eventResult.model';
-import Event from '@/models/event.model';
 import { AppError } from '@/utils/app-error';
 import { getPhoneLookupVariants, normalizePhone } from '@/utils/phone.util';
 import { incrementStatsOnJoin } from '@/services/user-stats.service';
 import { ACTIVE_PARTICIPANT_STATUSES, generateParticipantCode } from '@/services/event-participants.service';
+import { reserveEventSlot, releaseEventSlot } from '@/services/event-capacity.service';
+
+/** Shown on the website form; the website matches on "event is full". */
+export const EVENT_FULL_MESSAGE = 'Sorry, this event is full';
 
 /** Profile details collected by the internal-event registration form. */
 export interface WebsiteRegistrantDetails {
@@ -110,27 +113,35 @@ export const registerUserForEvent = async (
   userId: mongoose.Types.ObjectId
 ): Promise<void> => {
   const existing = await EventResult.findOne({ eventId, userId });
-
-  if (existing) {
-    if ((ACTIVE_PARTICIPANT_STATUSES as readonly string[]).includes(existing.status)) {
-      throw new AppError('This mobile number is already registered for this event', 409);
-    }
-    existing.set({
-      status: 'joined',
-      checkedInAt: null,
-      noShowAt: null,
-      participantCode: existing.participantCode || (await generateParticipantCode(String(eventId))),
-    });
-    await existing.save();
-  } else {
-    await EventResult.create({
-      eventId,
-      userId,
-      status: 'joined',
-      participantCode: await generateParticipantCode(String(eventId)),
-    });
+  if (existing && (ACTIVE_PARTICIPANT_STATUSES as readonly string[]).includes(existing.status)) {
+    throw new AppError('This mobile number is already registered for this event', 409);
   }
 
-  await Event.updateOne({ _id: eventId }, { $inc: { currentParticipants: 1 } });
+  // Take a slot first: refused when Max Participants is reached
+  if (!(await reserveEventSlot(eventId))) {
+    throw new AppError(EVENT_FULL_MESSAGE, 400);
+  }
+  try {
+    if (existing) {
+      existing.set({
+        status: 'joined',
+        checkedInAt: null,
+        noShowAt: null,
+        participantCode: existing.participantCode || (await generateParticipantCode(String(eventId))),
+      });
+      await existing.save();
+    } else {
+      await EventResult.create({
+        eventId,
+        userId,
+        status: 'joined',
+        participantCode: await generateParticipantCode(String(eventId)),
+      });
+    }
+  } catch (error) {
+    await releaseEventSlot(eventId);
+    throw error;
+  }
+
   await incrementStatsOnJoin(String(userId));
 };
