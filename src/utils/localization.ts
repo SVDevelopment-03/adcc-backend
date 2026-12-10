@@ -258,9 +258,11 @@ export const localizeEventStatic = (event: Record<string, any>, lang: SupportedL
   }
 
   if (lang === 'ar') {
-    if (event.status) {
-      event.status = t(lang, `statuses.${event.status.toLowerCase()}`);
-    }
+    // `status` is deliberately NOT translated: the web and mobile apps compare it
+    // against the English codes ('Cancelled', 'Full', 'Completed'...) to decide
+    // the "Event Cancelled/Closed" stamp, registration and detail access, and
+    // they translate it themselves for display. Translating it here made every
+    // one of those checks fail for Arabic users.
     if (event.difficulty) {
       event.difficulty = translateStaticValue(event.difficulty, 'difficulties', lang);
     }
