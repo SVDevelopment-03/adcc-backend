@@ -16,6 +16,7 @@ import {
   createFeedPostSchema,
   getFeedPostsQuerySchema,
   updateFeedPostModerationSchema,
+  updateMyFeedPostSchema,
   updateUserFeedPostBanSchema,
 } from '@/validators/feed-post.validator';
 import {
@@ -32,6 +33,7 @@ import {
   getFeedPosts,
   likeFeedPost,
   updateFeedPostModeration,
+  updateMyFeedPost,
   updateUserFeedPostBan,
 } from '@/controllers/feed-post.controller';
 import { getPublicFeedQuerySchema } from '@/validators/feed-post.validator';
@@ -136,4 +138,13 @@ publicFeedRouter.post(
   requireParsedMultipartBody,
   validate(createFeedPostSchema),
   createFeedPost
+);
+publicFeedRouter.put(
+  '/:id',
+  authenticate,
+  authenticatedOnly,
+  uploadFeedPostImageIfMultipart,
+  requireParsedMultipartBody,
+  validate(updateMyFeedPostSchema),
+  updateMyFeedPost
 );

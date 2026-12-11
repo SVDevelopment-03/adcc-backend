@@ -36,6 +36,23 @@ export const createFeedPostSchema = z
   .strict();
 
 /**
+ * Author edits their own feed post. Status/reported are server-controlled, so
+ * only content and tags are accepted. An optional new image arrives as a
+ * multipart file.
+ */
+export const updateMyFeedPostSchema = z
+  .object({
+    title: z.preprocess(firstValue, z.string().trim().min(1, 'Post title is required')).optional(),
+    description: z.preprocess(firstValue, z.string().trim().min(1, 'Post description is required')).optional(),
+    eventId: z.preprocess(firstValue, z.string()).optional(),
+    eventTitle: z.preprocess(firstValue, z.string()).optional(),
+    trackId: z.preprocess(firstValue, z.string()).optional(),
+    trackTitle: z.preprocess(firstValue, z.string()).optional(),
+    location: z.preprocess(firstValue, z.string()).optional(),
+  })
+  .strict();
+
+/**
  * Admin-created feed post. Admin posts skip the moderation queue: they are
  * published (`approved`) by default, or can be saved as `pending` drafts.
  * Media (image / video) arrives as multipart files, validated by

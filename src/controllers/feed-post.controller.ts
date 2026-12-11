@@ -175,6 +175,77 @@ export const createFeedPost = asyncHandler(async (req: AuthRequest, res: Respons
 });
 
 /**
+ * Author edits their own feed post.
+ * PUT /v1/feed/:id
+ *
+ * Edited content goes back into the moderation queue (status -> pending) so an
+ * approved post can't be changed to unreviewed content.
+ */
+export const updateMyFeedPost = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const lang = getLang(req);
+  const userId = req.user?.id;
+
+  if (!userId || req.user?.isGuest) {
+    throw new AppError(t(lang, 'auth.unauthorized'), 401);
+  }
+
+  const postId = ensureObjectId(req.params.id, 'Invalid post ID');
+  const post = await FeedPost.findById(postId).select('createdBy title');
+  if (!post) {
+    throw new AppError(t(lang, 'feedPost.not_found'), 404);
+  }
+  if (String(post.createdBy) !== String(userId)) {
+    throw new AppError('You can edit only your own posts', 403);
+  }
+
+  const user = await User.findById(userId).select('banFeedPost').lean();
+  if (user?.banFeedPost) {
+    throw new AppError(t(lang, 'feedPost.user_banned'), 403);
+  }
+
+  const allowedFields = [
+    'title',
+    'description',
+    'eventId',
+    'eventTitle',
+    'trackId',
+    'trackTitle',
+    'location',
+  ] as const;
+  const updates: Record<string, any> = {};
+  for (const field of allowedFields) {
+    if (req.body[field] !== undefined) updates[field] = req.body[field];
+  }
+
+  await attachOptionalImage(req, updates, 'feed-posts');
+
+  if (Object.keys(updates).length === 0) {
+    throw new AppError('Nothing to update', 400);
+  }
+
+  updates.status = 'pending';
+  updates.reported = false;
+
+  const updated = await FeedPost.findByIdAndUpdate(postId, { $set: updates }, {
+    new: true,
+    runValidators: true,
+  })
+    .populate('createdBy', 'fullName profileImage')
+    .populate('comments.user', 'fullName profileImage')
+    .lean();
+
+  const author = updated?.createdBy as { fullName?: string } | undefined;
+  void notifyAdminFeedPostPending({
+    postTitle: updated?.title || post.title,
+    postId: String(postId),
+    authorName: author?.fullName?.trim() || 'Member',
+  });
+
+  const mapped = await mapAndTranslateFeedPostForClient(updated, userId, lang);
+  sendSuccess(res, mapped, t(lang, 'feedPost.updated'));
+});
+
+/**
  * Admin creates a feed post (e.g. for the home page "Voices from the
  * Community" section). Skips the moderation queue: published immediately
  * unless saved as `pending`. Accepts an optional `image` and/or `video`

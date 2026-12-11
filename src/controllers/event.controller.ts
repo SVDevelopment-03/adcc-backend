@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { applyEventArabicTranslations } from '@/services/event-translation.service';
 import { t } from "@/utils/i18n";
 import Event, { type IEventRaceTrack } from '@/models/event.model';
 import EventResult from '@/models/eventResult.model';
@@ -289,8 +290,9 @@ const getRouteParam = (value?: string | string[]): string => {
 // Statuses that must never appear in public (guest/member) event listings.
 const UNPUBLISHED_EVENT_STATUSES = ['Draft', 'Disabled', 'Archived'];
 // Statuses that mean an event is over regardless of its date.
-// Listing order only. 'Cancelled' is left out on purpose: a cancelled event keeps
-// its place by date (with a "Cancelled" stamp) and moves down once its day has passed.
+// Listing order only. 'Cancelled' and 'Postponed' are left out on purpose: such an
+// event keeps its place by date (with a "Cancelled"/"Postponed" stamp) and moves
+// down once its day has passed. Registration needs 'Open', so neither can be joined.
 const CLOSED_EVENT_STATUSES = ['Completed', 'Closed', 'Archived'];
 
 // Repeating events: about two years of a weekly ride, guarding against a typo'd end date.
@@ -454,24 +456,18 @@ export const createEvent = asyncHandler(async (req: AuthRequest, res: Response) 
     throw new AppError(t(lang, "auth.unauthorized"), 401);
   }
 
-  const eventData = {
+  const eventData: Record<string, any> = {
     ...req.body,
-    titleAr: req.body.titleAr || req.body.title,
-    descriptionAr: req.body.descriptionAr || req.body.description,
-    addressAr: req.body.addressAr || req.body.address,
-    schedule: Array.isArray(req.body.schedule)
-      ? req.body.schedule.map((item: Record<string, any>) => ({
-          ...item,
-          titleAr: item.titleAr || item.title,
-          descriptionAr: item.descriptionAr || item.description,
-        }))
-      : req.body.schedule,
     eventDate: req.body.eventDate ? new Date(req.body.eventDate) : undefined,
     rewards: normalizeRewardsInput(req.body),
     createdBy: userId,
   };
 
   normalizeRegistrationFee(eventData);
+
+  // Fill empty Arabic name/description/address/schedule with a machine
+  // translation of the English (admin-typed Arabic is kept as is).
+  await applyEventArabicTranslations(eventData);
 
   await attachEventImages(req, eventData);
 
@@ -976,22 +972,10 @@ export const updateEvent = asyncHandler(async (req: AuthRequest, res: Response) 
     updateData.reminder1hSentAt = null;
   }
 
-  if (updateData.title && !updateData.titleAr) {
-    updateData.titleAr = updateData.title;
-  }
-  if (updateData.description && !updateData.descriptionAr) {
-    updateData.descriptionAr = updateData.description;
-  }
-  if (updateData.address && !updateData.addressAr) {
-    updateData.addressAr = updateData.address;
-  }
-  if (Array.isArray(updateData.schedule)) {
-    updateData.schedule = updateData.schedule.map((item: Record<string, any>) => ({
-      ...item,
-      titleAr: item.titleAr || item.title,
-      descriptionAr: item.descriptionAr || item.description,
-    }));
-  }
+  // Translate empty/copied Arabic, and re-translate machine Arabic when the
+  // English changed. Arabic the admin typed or edited is never overwritten.
+  delete updateData.autoTranslatedFields;
+  await applyEventArabicTranslations(updateData, previousEvent);
 
   // A blank slug keeps the current one; a changed slug must not collide with
   // another event, including one in the Trash
@@ -1150,7 +1134,7 @@ export const permanentlyDeleteEvent = asyncHandler(async (req: AuthRequest, res:
 
 const updateEventStatus = async (
   eventId: string,
-  status: 'Draft' | 'Open' | 'Full' | 'Closed' | 'Disabled' | 'Cancelled' | 'Completed' | 'Archived',
+  status: 'Draft' | 'Open' | 'Full' | 'Closed' | 'Disabled' | 'Cancelled' | 'Postponed' | 'Completed' | 'Archived',
   lang: SupportedLanguage,
   req: AuthRequest,
   action = 'event.status.update'
