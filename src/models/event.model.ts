@@ -60,6 +60,7 @@ export interface IEvent extends Document {
   eventTime: string;
   address: string;
   addressAr?: string;
+  autoTranslatedFields?: string[];
   city?: string;
   country ?: string;
   zipCode?: string;
@@ -80,7 +81,7 @@ export interface IEvent extends Document {
   organizedBy?: string;
   category?: IEventCategory;
   currentParticipants: number;
-  status: 'Open' | 'Draft' | 'Full' | 'Closed' | 'Disabled' | 'Cancelled' | 'Completed' | 'Archived';
+  status: 'Open' | 'Draft' | 'Full' | 'Closed' | 'Disabled' | 'Cancelled' | 'Postponed' | 'Completed' | 'Archived';
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -199,6 +200,12 @@ const EventSchema = new Schema(
       type: String,
       trim: true,
     },
+    // English fields whose Arabic copy is a machine translation (so it may be
+    // refreshed when the English changes). Arabic typed by an admin is not listed.
+    autoTranslatedFields: {
+      type: [String],
+      default: [],
+    },
     city: {
       type: String,
       trim: true,
@@ -305,7 +312,7 @@ const EventSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ['Draft', 'Open', 'Full', 'Closed', 'Disabled', 'Cancelled', 'Completed', 'Archived'],
+      enum: ['Draft', 'Open', 'Full', 'Closed', 'Disabled', 'Cancelled', 'Postponed', 'Completed', 'Archived'],
       default: 'Open',
     },
     galleryImages: {

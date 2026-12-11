@@ -21,7 +21,7 @@ import { sendEventRegistrationEmail } from '@/services/participation-email.servi
 import { notifyEventRegistrationConfirmed } from '@/services/event-notification.service';
 
 // Same rule the public page uses: an Open event whose date has passed reads as Closed.
-const REGISTRATION_CLOSED_STATUSES = ['Draft', 'Disabled', 'Cancelled', 'Archived', 'Closed', 'Completed', 'Full'];
+const REGISTRATION_CLOSED_STATUSES = ['Draft', 'Disabled', 'Cancelled', 'Postponed', 'Archived', 'Closed', 'Completed', 'Full'];
 
 const paramValue = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? '';
 
