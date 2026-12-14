@@ -10,7 +10,7 @@ export const createContactMessageSchema = z
       .max(254, 'Email is too long')
       .email('Please enter a valid email address')
       .transform((value) => value.toLowerCase()),
-    phone: z.string().trim().max(30, 'Phone number is too long').optional(),
+    phone: z.string().trim().min(1, 'Phone number is required').max(30, 'Phone number is too long'),
     message: z.string().trim().min(1, 'Message is required').max(4000, 'Message is too long'),
   })
   .strict();

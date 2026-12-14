@@ -21,7 +21,7 @@ export const createContactMessage = asyncHandler(async (req: Request, res: Respo
   const { firstName, email, phone, message } = req.body as {
     firstName: string;
     email: string;
-    phone?: string;
+    phone: string;
     message: string;
   };
 
