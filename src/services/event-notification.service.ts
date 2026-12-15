@@ -6,6 +6,8 @@ import notificationService from '@/services/notification.service';
 import { getUaeStartDate, formatUaeDateTime } from '@/utils/event-date';
 import {
   sendEventCancelledByClubEmails,
+  sendEventPostponedEmails,
+  sendEventRescheduledEmails,
   sendEventReminderEmails,
   sendEventResultsEmails,
 } from '@/services/participation-email.service';
@@ -101,6 +103,50 @@ export async function notifyEventCancelled(eventId: string): Promise<boolean> {
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { cancelledNotificationSentAt: new Date() } });
     void sendEventCancelledByClubEmails(eventId);
+  }
+  return sent;
+}
+
+export async function notifyEventPostponed(eventId: string): Promise<boolean> {
+  const event = await Event.findById(eventId).select('title postponedNotificationSentAt').lean();
+  if (!event) return false;
+  if ((event as any).postponedNotificationSentAt) return false;
+
+  const participantIds = await getParticipantIds(eventId, ['joined', 'checked_in']);
+  const title = 'Event postponed';
+  const body = `⏸️ ${event.title} has been postponed. Your registration is kept; we'll share the new date soon.`;
+  const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}`);
+  if (sent) {
+    await Event.updateOne({ _id: eventId }, { $set: { postponedNotificationSentAt: new Date() } });
+    void sendEventPostponedEmails(eventId);
+  }
+  return sent;
+}
+
+/**
+ * A postponed event got a new date: tell its riders. Clearing the postponed flag
+ * claims the send (so two quick saves can't notify twice) and lets a later
+ * postponement notify again.
+ */
+export async function notifyEventRescheduled(eventId: string): Promise<boolean> {
+  const event = await Event.findOneAndUpdate(
+    { _id: eventId, postponedNotificationSentAt: { $ne: null } },
+    { $set: { postponedNotificationSentAt: null } },
+    { new: true }
+  )
+    .select('title eventDate eventTime')
+    .lean();
+  if (!event) return false;
+
+  const participantIds = await getParticipantIds(eventId, ['joined', 'checked_in']);
+  const when = formatEventTime(event.eventDate, event.eventTime);
+  const title = 'New date confirmed';
+  const body = when
+    ? `📅 ${event.title} is now on ${when}. Your registration is kept. See you there!`
+    : `📅 ${event.title} has a new date. Your registration is kept. See you there!`;
+  const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}`);
+  if (sent) {
+    void sendEventRescheduledEmails(eventId);
   }
   return sent;
 }

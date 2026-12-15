@@ -141,6 +141,8 @@ export async function sendEventParticipantsEmail(params: {
   eventId: string;
   statuses?: Array<'joined' | 'checked_in' | 'no_show' | 'completed'>;
   build: (name: string, event: EventInfo) => MailVars;
+  /** Files attached to every email, e.g. a calendar file. */
+  attachments?: (event: EventInfo) => Attachment[];
 }): Promise<number> {
   try {
     const event = (await Event.findById(params.eventId)
@@ -165,6 +167,7 @@ export async function sendEventParticipantsEmail(params: {
       if (!leadByUser.has(String(lead.userId))) leadByUser.set(String(lead.userId), lead);
     }
 
+    const attachments = params.attachments?.(event);
     let sent = 0;
     for (const user of users as any[]) {
       const lead = leadByUser.get(String(user._id));
@@ -174,7 +177,7 @@ export async function sendEventParticipantsEmail(params: {
         user.fullName?.trim() || [lead?.firstName, lead?.lastName].filter(Boolean).join(' ').trim() || 'Member';
       try {
         const mail = announcementEmail(params.build(name, event));
-        await emailService.sendEmail({ to: [email], subject: mail.subject, text: mail.text, html: mail.html });
+        await emailService.sendEmail({ to: [email], subject: mail.subject, text: mail.text, html: mail.html, attachments });
         sent += 1;
       } catch (err: any) {
         console.error(`[participation-email] ${params.tag} failed for ${String(user._id)}`, err?.message ?? err);
@@ -234,6 +237,52 @@ export const sendEventCancelledByClubEmails = (eventId: string) =>
           'Your registration has been closed automatically; there is nothing you need to do.',
         ].join('\n\n'),
         actions: [{ title: 'Browse other events', action: `${getSiteUrl()}/events` }],
+      };
+    },
+  });
+
+export const sendEventPostponedEmails = (eventId: string) =>
+  sendEventParticipantsEmail({
+    tag: 'event postponed',
+    eventId,
+    statuses: ['joined', 'checked_in'],
+    build: (name, event) => {
+      const title = event.title || 'Event';
+      return {
+        label: 'Event update',
+        title: `Event postponed: ${title}`,
+        body: [
+          `Hi ${name},`,
+          `We'd like to let you know that ${title}${event.eventDate ? ` on ${formatDate(event.eventDate)}` : ''} has been postponed. We apologise for the inconvenience.`,
+          "Your registration is still active and your place is kept. We'll let you know as soon as a new date is confirmed.",
+        ].join('\n\n'),
+        actions: [{ title: 'View event', action: eventUrl(event) }],
+      };
+    },
+  });
+
+export const sendEventRescheduledEmails = (eventId: string) =>
+  sendEventParticipantsEmail({
+    tag: 'event rescheduled',
+    eventId,
+    statuses: ['joined', 'checked_in'],
+    attachments: buildEventIcs,
+    build: (name, event) => {
+      const title = event.title || 'Event';
+      return {
+        label: 'Event update',
+        title: `New date confirmed: ${title}`,
+        body: [
+          `Hi ${name},`,
+          `Good news: ${title} has a new date.`,
+          [eventWhen(event) && `New date: ${eventWhen(event)}`, event.address && `Location: ${event.address}`]
+            .filter(Boolean)
+            .join('\n'),
+          'Your registration has been carried over, so there is nothing you need to do. We look forward to seeing you there!',
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        actions: [{ title: 'View event', action: eventUrl(event) }],
       };
     },
   });
