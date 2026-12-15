@@ -41,6 +41,8 @@ import {
   notifyEventRegistrationConfirmed,
   notifyEventResultsPublished,
   notifyEventCancelled,
+  notifyEventPostponed,
+  notifyEventRescheduled,
 } from '@/services/event-notification.service';
 import { notifyCommunityEventCreated } from '@/services/community-notification.service';
 import { sendEventRegistrationEmail, sendEventCancellationEmail } from '@/services/participation-email.service';
@@ -1038,6 +1040,23 @@ export const updateEvent = asyncHandler(async (req: AuthRequest, res: Response) 
     void notifyEventCancelled(String(event._id));
   }
 
+  if (updateData.status === 'Postponed' && previousEvent?.status !== 'Postponed') {
+    void notifyEventPostponed(String(event._id));
+  }
+
+  // A postponed event got its new date (the admin reopens it separately)
+  const dateMoved =
+    new Date(previousEvent?.eventDate ?? 0).getTime() !== new Date(event.eventDate ?? 0).getTime() ||
+    (previousEvent?.eventTime || '') !== (event.eventTime || '');
+  if (
+    previousEvent?.postponedNotificationSentAt &&
+    dateMoved &&
+    event.status !== 'Cancelled' &&
+    event.status !== 'Disabled'
+  ) {
+    void notifyEventRescheduled(String(event._id));
+  }
+
   void recordAuditLog({
     req,
     action: 'event.update',
@@ -1173,6 +1192,10 @@ const updateEventStatus = async (
     void notifyEventCancelled(String(event._id));
   }
 
+  if (status === 'Postponed' && previous?.status !== 'Postponed') {
+    void notifyEventPostponed(String(event._id));
+  }
+
   void recordAuditLog({
     req,
     action,
@@ -1272,7 +1295,7 @@ const NON_DUPLICATED_EVENT_FIELDS = [
   '_id', 'id', '__v', 'slug', 'createdAt', 'updatedAt', 'createdBy',
   'currentParticipants', 'seriesId', 'repeatWeekly', 'galleryImages',
   'publishedNotificationSentAt', 'resultsNotificationSentAt', 'cancelledNotificationSentAt',
-  'reminder24hSentAt', 'reminder1hSentAt', 'communityNotificationSentAt',
+  'postponedNotificationSentAt', 'reminder24hSentAt', 'reminder1hSentAt', 'communityNotificationSentAt',
   'deletedAt', 'deletedBy',
 ];
 

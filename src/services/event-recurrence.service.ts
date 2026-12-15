@@ -30,7 +30,7 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 const NOT_COPIED = [
   '_id', 'id', '__v', 'slug', 'createdAt', 'updatedAt', 'currentParticipants', 'galleryImages',
   'publishedNotificationSentAt', 'resultsNotificationSentAt', 'cancelledNotificationSentAt',
-  'reminder24hSentAt', 'reminder1hSentAt', 'communityNotificationSentAt', 'deletedAt', 'deletedBy',
+  'postponedNotificationSentAt', 'reminder24hSentAt', 'reminder1hSentAt', 'communityNotificationSentAt', 'deletedAt', 'deletedBy',
 ];
 
 /** Midnight (UAE) at the end of the occurrence's day: when next week's copy is created. */

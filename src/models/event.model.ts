@@ -111,6 +111,7 @@ export interface IEvent extends Document {
   publishedNotificationSentAt?: Date | null;
   resultsNotificationSentAt?: Date | null;
   cancelledNotificationSentAt?: Date | null;
+  postponedNotificationSentAt?: Date | null;
   reminder24hSentAt?: Date | null;
   reminder1hSentAt?: Date | null;
   communityNotificationSentAt?: Date | null;
@@ -322,6 +323,7 @@ const EventSchema = new Schema(
     publishedNotificationSentAt: { type: Date, default: null },
     resultsNotificationSentAt: { type: Date, default: null },
     cancelledNotificationSentAt: { type: Date, default: null },
+    postponedNotificationSentAt: { type: Date, default: null },
     reminder24hSentAt: { type: Date, default: null },
     reminder1hSentAt: { type: Date, default: null },
     communityNotificationSentAt: { type: Date, default: null },
