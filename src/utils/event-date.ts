@@ -56,6 +56,21 @@ export function toDisplayEventDate(eventDate: Date | string): Date | string {
 /**
  * Past events must not appear as Open/Full for registration; treat as Closed in API responses.
  */
+/**
+ * The i18n key explaining why an event takes no registrations, or null when its
+ * status allows them (Open, or Full which callers report separately).
+ */
+export function getRegistrationClosedKey(
+  eventDate: Date | string | null | undefined,
+  status: string | null | undefined,
+): string | null {
+  if (status === 'Cancelled') return 'event.join_cancelled';
+  if (status === 'Postponed') return 'event.join_postponed';
+  if (status === 'Completed' || (eventDate && isEventCalendarDateInPast(eventDate))) return 'event.join_completed';
+  if (status === 'Open' || status === 'Full') return null;
+  return 'event.join_closed';
+}
+
 export function getEffectiveEventStatus(
   eventDate: Date | string | undefined,
   status: string | undefined

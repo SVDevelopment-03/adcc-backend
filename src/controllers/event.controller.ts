@@ -22,7 +22,7 @@ import {
   adjustDistanceOnComplete,
 } from '@/services/user-stats.service';
 import dayjs from 'dayjs';
-import { getEffectiveEventStatus, isEventCalendarDateInPast } from '@/utils/event-date';
+import { getEffectiveEventStatus, getRegistrationClosedKey, isEventCalendarDateInPast } from '@/utils/event-date';
 import mongoose, { type PipelineStage } from 'mongoose';
 import { SupportedLanguage } from '@/utils/localization';
 import  {localizeEventPayload}  from '@/utils/event-payload';
@@ -1442,8 +1442,10 @@ export const joinEvent = asyncHandler(async (req: AuthRequest, res: Response) =>
     throw new AppError(t(lang, "event.not_found"), 404);
   }
 
-  if (isEventCalendarDateInPast(event.eventDate)) {
-    throw new AppError(t(lang, 'event.join_not_available'), 400);
+  // Cancelled / postponed / completed (or past) / closed: say why registration is unavailable
+  const closedKey = getRegistrationClosedKey(event.eventDate, event.status);
+  if (closedKey) {
+    throw new AppError(t(lang, closedKey), 400);
   }
   if (event.status !== 'Open') {
     throw new AppError(t(lang, 'event.join_not_available'), 400);
