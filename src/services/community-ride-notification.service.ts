@@ -2,6 +2,7 @@ import CommunityRide from '@/models/community-ride.model';
 import CommunityRideParticipation from '@/models/community-ride-participation.model';
 import User from '@/models/user.model';
 import notificationService from '@/services/notification.service';
+import { LocalizedText, arOr } from '@/services/notification-language.service';
 import { getUaeStartDate } from '@/utils/event-date';
 
 const REMINDER_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
@@ -21,7 +22,7 @@ async function getRideParticipantIds(rideId: string): Promise<string[]> {
   return Array.from(new Set(rows.map((row: any) => String(row.userId))));
 }
 
-async function sendToUsers(userIds: string[], title: string, body: string, url?: string) {
+async function sendToUsers(userIds: string[], title: LocalizedText, body: LocalizedText, url?: string) {
   if (userIds.length === 0) return { successCount: 0, failureCount: 0 };
   try {
     const results = await notificationService.sendNotificationToUsers(userIds, { title, body }, { url });
@@ -49,8 +50,11 @@ export async function notifyCommunityRidePublished(rideId: string): Promise<bool
   const recipients = await getAllUserIds();
   const result = await sendToUsers(
     recipients,
-    'New ride added near you',
-    `A new community ride has been scheduled. Tap to view details and join!`,
+    { en: 'New ride added near you', ar: 'رحلة جديدة بالقرب منك' },
+    {
+      en: `A new community ride has been scheduled. Tap to view details and join!`,
+      ar: `تمت جدولة رحلة مجتمعية جديدة. اضغط لعرض التفاصيل والانضمام!`,
+    },
     `/community-rides/${rideId}`
   );
 
@@ -62,23 +66,35 @@ export async function notifyCommunityRidePublished(rideId: string): Promise<bool
   return false;
 }
 
-function formatRideWhen(start: Date): string {
-  const datePart = start.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
-  const timePart = start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  return `${datePart} at ${timePart}`;
+function formatRideWhen(start: Date, lang: 'en' | 'ar' = 'en'): string {
+  const locale = lang === 'ar' ? 'ar-AE' : undefined;
+  const datePart = start.toLocaleDateString(locale, { month: 'long', day: 'numeric' });
+  const timePart = start.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+  return lang === 'ar' ? `${datePart} الساعة ${timePart}` : `${datePart} at ${timePart}`;
 }
 
 export async function notifyCommunityRideJoined(params: { rideId: string; userId: string }): Promise<boolean> {
-  const ride = await CommunityRide.findById(params.rideId).select('title date time').lean();
+  const ride = await CommunityRide.findById(params.rideId).select('title titleAr date time').lean();
   if (!ride) return false;
 
   const start = getRideStartDate((ride as any).date, (ride as any).time);
   const when = start ? formatRideWhen(start) : '';
-  const body = when
-    ? `✅ You're registered for ${ride.title} — ${when}. See you on the road!`
-    : `✅ You're registered for ${ride.title}. See you on the road!`;
-
-  const result = await sendToUsers([params.userId], 'Ride registration confirmed', body, `/community-rides/${params.rideId}`);
+  const whenAr = start ? formatRideWhen(start, 'ar') : '';
+  const titleAr = arOr((ride as any).titleAr, ride.title);
+  const body = {
+    en: when
+      ? `✅ You're registered for ${ride.title} — ${when}. See you on the road!`
+      : `✅ You're registered for ${ride.title}. See you on the road!`,
+    ar: whenAr
+      ? `✅ تم تسجيلك في ${titleAr} — ${whenAr}. نراك على الطريق!`
+      : `✅ تم تسجيلك في ${titleAr}. نراك على الطريق!`,
+  };
+  const result = await sendToUsers(
+    [params.userId],
+    { en: 'Ride registration confirmed', ar: 'تم تأكيد التسجيل في الرحلة' },
+    body,
+    `/community-rides/${params.rideId}`
+  );
   return result.successCount > 0 || result.failureCount > 0;
 }
 
@@ -108,8 +124,11 @@ export async function sweepCommunityRideReminders(): Promise<void> {
     const participantIds = await getRideParticipantIds(String(ride._id));
     const result = await sendToUsers(
       participantIds,
-      'Ride starts tomorrow',
-      `Your community ride starts tomorrow at ${ride.time}. Check the meeting point in the app!`,
+      { en: 'Ride starts tomorrow', ar: 'الرحلة تبدأ غداً' },
+      {
+        en: `Your community ride starts tomorrow at ${ride.time}. Check the meeting point in the app!`,
+        ar: `تبدأ رحلتك المجتمعية غداً الساعة ${ride.time}. تحقّق من نقطة التجمع في التطبيق!`,
+      },
       `/community-rides/${ride._id}`
     );
 

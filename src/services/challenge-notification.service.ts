@@ -3,6 +3,7 @@ import ChallengeJoin from '@/models/challengeJoin.model';
 import CommunityMembership from '@/models/communityMembership.model';
 import User from '@/models/user.model';
 import notificationService from '@/services/notification.service';
+import { LocalizedText, arOr } from '@/services/notification-language.service';
 import emailService from '@/services/email.service';
 import { announcementEmail } from '@/services/emailTemplates';
 import { notifyAdminChallengeJoined } from '@/services/admin-notification.service';
@@ -51,8 +52,8 @@ async function getParticipantIds(challengeId: string): Promise<string[]> {
 
 async function sendToUsers(
   userIds: string[],
-  title: string,
-  body: string,
+  title: LocalizedText,
+  body: LocalizedText,
   url?: string
 ): Promise<{ successCount: number; failureCount: number }> {
   if (userIds.length === 0) return { successCount: 0, failureCount: 0 };
@@ -75,23 +76,26 @@ async function sendToUsers(
 
 export async function notifyChallengePublished(challengeId: string): Promise<boolean> {
   const challenge = await Challenge.findById(challengeId)
-    .select('title status publishedNotificationSentAt communities rewardBadge')
-    .populate('rewardBadge', 'name')
+    .select('title titleAr status publishedNotificationSentAt communities rewardBadge')
+    .populate('rewardBadge', 'name nameAr')
     .lean();
 
   if (!challenge) return false;
   if ((challenge as any).publishedNotificationSentAt) return false;
   if (!['Active', 'Upcoming'].includes((challenge as any).status)) return false;
 
-  const badgeName = typeof (challenge as any).rewardBadge === 'object'
-    ? String((challenge as any).rewardBadge.name || 'badge')
-    : 'badge';
+  const badge = typeof (challenge as any).rewardBadge === 'object' ? (challenge as any).rewardBadge : null;
+  const badgeName = String(badge?.name || 'badge');
+  const badgeNameAr = badge?.name ? arOr(badge.nameAr, badge.name) : 'الشارة';
 
   const recipientIds = await getChallengeAudienceIds(challengeId);
   const result = await sendToUsers(
     recipientIds,
-    'New challenge available',
-    `New challenge: ${challenge.title}. Join now and earn the ${badgeName}!`,
+    { en: 'New challenge available', ar: 'تحدٍّ جديد متاح' },
+    {
+      en: `New challenge: ${challenge.title}. Join now and earn the ${badgeName}!`,
+      ar: `تحدٍّ جديد: ${arOr((challenge as any).titleAr, challenge.title)}. انضم الآن واحصل على ${badgeNameAr}!`,
+    },
     `/challenges/${challengeId}`
   );
 
@@ -104,7 +108,7 @@ export async function notifyChallengePublished(challengeId: string): Promise<boo
 }
 
 export async function notifyChallengeJoined(params: { challengeId: string; userId: string }): Promise<boolean> {
-  const challenge = await Challenge.findById(params.challengeId).select('title startDate endDate').lean();
+  const challenge = await Challenge.findById(params.challengeId).select('title titleAr startDate endDate').lean();
   if (!challenge) return false;
 
   const participant = await User.findById(params.userId).select('fullName email').lean();
@@ -143,8 +147,11 @@ export async function notifyChallengeJoined(params: { challengeId: string; userI
 
   const result = await sendToUsers(
     [params.userId],
-    'Challenge joined',
-    `✅ You've enrolled in ${challenge.title}. Good luck!`,
+    { en: 'Challenge joined', ar: 'تم الانضمام إلى التحدي' },
+    {
+      en: `✅ You've enrolled in ${challenge.title}. Good luck!`,
+      ar: `✅ لقد سجّلت في ${arOr((challenge as any).titleAr, challenge.title)}. بالتوفيق!`,
+    },
     `/challenges/${params.challengeId}`
   );
 
@@ -158,8 +165,8 @@ export async function notifyChallengeProgressMilestones(params: {
   progressValue?: number;
 }): Promise<{ milestoneReached: boolean; completed: boolean }> {
   const challenge = await Challenge.findById(params.challengeId)
-    .select('title unit target rewardBadge')
-    .populate('rewardBadge', 'name')
+    .select('title titleAr unit target rewardBadge')
+    .populate('rewardBadge', 'name nameAr')
     .lean();
   const joinRecord = await ChallengeJoin.findOne({ challengeId: params.challengeId, userId: params.userId });
   if (!challenge || !joinRecord) return { milestoneReached: false, completed: false };
@@ -176,25 +183,30 @@ export async function notifyChallengeProgressMilestones(params: {
   const formatValue = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
   const distanceText = unit ? `${formatValue(completedValue)}${unit}` : `${formatValue(completedValue)}`;
   const remainingText = unit ? `${formatValue(remainingValue)}${unit}` : `${formatValue(remainingValue)}`;
-  const milestoneBody = `You've hit ${percent}% of your challenge — ${distanceText} down, ${remainingText} to go. Keep riding!`;
-  const badgeName = typeof (challenge as any).rewardBadge === 'object'
-    ? String((challenge as any).rewardBadge.name || 'Elite Rider Badge')
-    : 'Elite Rider Badge';
+  const unitAr = unit.toLowerCase() === 'km' ? ' كم' : unit ? ` ${unit}` : '';
+  const milestoneBody = {
+    en: `You've hit ${percent}% of your challenge — ${distanceText} down, ${remainingText} to go. Keep riding!`,
+    ar: `لقد أنجزت ${percent}% من تحديك — قطعت ${formatValue(completedValue)}${unitAr} وتبقّى ${formatValue(remainingValue)}${unitAr}. واصل القيادة!`,
+  };
+  const milestoneTitle = { en: 'Challenge milestone reached', ar: 'لقد بلغت مرحلة جديدة في التحدي' };
+  const badge = typeof (challenge as any).rewardBadge === 'object' ? (challenge as any).rewardBadge : null;
+  const badgeName = String(badge?.name || 'Elite Rider Badge');
+  const badgeNameAr = badge?.name ? arOr(badge.nameAr, badge.name) : 'شارة الدرّاج المتميّز';
 
   if (percent >= 25 && !joinRecord.milestone25SentAt) {
-    await sendToUsers([params.userId], 'Challenge milestone reached', milestoneBody, `/challenges/${params.challengeId}`);
+    await sendToUsers([params.userId], milestoneTitle, milestoneBody, `/challenges/${params.challengeId}`);
     updates.milestone25SentAt = new Date();
     milestoneReached = true;
   }
 
   if (percent >= 50 && !joinRecord.milestone50SentAt) {
-    await sendToUsers([params.userId], 'Challenge milestone reached', milestoneBody, `/challenges/${params.challengeId}`);
+    await sendToUsers([params.userId], milestoneTitle, milestoneBody, `/challenges/${params.challengeId}`);
     updates.milestone50SentAt = new Date();
     milestoneReached = true;
   }
 
   if (percent >= 75 && !joinRecord.milestone75SentAt) {
-    await sendToUsers([params.userId], 'Challenge milestone reached', milestoneBody, `/challenges/${params.challengeId}`);
+    await sendToUsers([params.userId], milestoneTitle, milestoneBody, `/challenges/${params.challengeId}`);
     updates.milestone75SentAt = new Date();
     milestoneReached = true;
   }
@@ -203,8 +215,11 @@ export async function notifyChallengeProgressMilestones(params: {
   if (completed) {
     await sendToUsers(
       [params.userId],
-      'Challenge completed — badge earned',
-      `Congratulations! You completed the challenge and earned the ${badgeName}!`,
+      { en: 'Challenge completed — badge earned', ar: 'اكتمل التحدي — حصلت على شارة' },
+      {
+        en: `Congratulations! You completed the challenge and earned the ${badgeName}!`,
+        ar: `تهانينا! لقد أكملت التحدي وحصلت على ${badgeNameAr}!`,
+      },
       `/challenges/${params.challengeId}`
     );
     updates.completedNotificationSentAt = new Date();
@@ -219,7 +234,7 @@ export async function notifyChallengeProgressMilestones(params: {
 
 export async function notifyChallengeEndingSoon(challengeId: string): Promise<boolean> {
   const challenge = await Challenge.findById(challengeId)
-    .select('title endDate endingSoonNotificationSentAt status')
+    .select('title titleAr endDate endingSoonNotificationSentAt status')
     .lean();
 
   if (!challenge) return false;
@@ -239,8 +254,11 @@ export async function notifyChallengeEndingSoon(challengeId: string): Promise<bo
   const recipientIds = await getParticipantIds(challengeId);
   const result = await sendToUsers(
     recipientIds,
-    'Challenge ending soon',
-    `⏳ 3 days left to complete your ${challenge.title}. Push through!`,
+    { en: 'Challenge ending soon', ar: 'التحدي يقترب من نهايته' },
+    {
+      en: `⏳ 3 days left to complete your ${challenge.title}. Push through!`,
+      ar: `⏳ تبقّى 3 أيام لإكمال ${arOr((challenge as any).titleAr, challenge.title)}. واصل!`,
+    },
     `/challenges/${challengeId}`
   );
 

@@ -625,11 +625,20 @@ export const getTrackResults = asyncHandler(async (req: Request, res: Response) 
         throw new AppError(t(lang, "track.not_found"), 400);
       }
 
+  // The app lists these as "Upcoming events on this track": riders only see
+  // upcoming events that are live (no Draft / Disabled / Archived, nothing over).
+  // Dashboard staff (track detail / edit) still get every event of the track.
+  const isStaff = await isStaffRequest(req);
+  const match: Record<string, any> = { trackId: new mongoose.Types.ObjectId(trackIdParam) };
+  if (!isStaff) {
+    match.status = { $nin: ['Completed', 'Closed', 'Draft', 'Disabled', 'Archived'] };
+    match.eventDate = { $gte: dayjs().startOf('day').toDate() };
+    match.deletedAt = null;
+  }
+
   const results = await Event.aggregate([
   {
-    $match: {
-      trackId: new mongoose.Types.ObjectId(trackIdParam),
-    },
+    $match: match,
   },
   {
     $addFields: {
@@ -651,6 +660,8 @@ export const getTrackResults = asyncHandler(async (req: Request, res: Response) 
       as: 'user',
     },
   },
+  // Riders see the soonest event first
+  ...(isStaff ? [] : [{ $sort: { eventDate: 1 as const, createdAt: -1 as const } }]),
 ]);
 
 

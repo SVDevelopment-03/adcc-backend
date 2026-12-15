@@ -2,6 +2,7 @@ import Community from '@/models/community.model';
 import CommunityMembership from '@/models/communityMembership.model';
 import Event from '@/models/event.model';
 import notificationService from '@/services/notification.service';
+import { LocalizedText, arOr } from '@/services/notification-language.service';
 
 const ADMIN_ROLES = ['admin', 'moderator'] as const;
 
@@ -36,8 +37,8 @@ async function getCommunityAdminIds(communityId: string): Promise<string[]> {
 
 async function sendToCommunityMembers(
   communityId: string,
-  title: string,
-  body: string,
+  title: LocalizedText,
+  body: LocalizedText,
   url?: string
 ): Promise<{ successCount: number; failureCount: number }> {
   const recipientIds = await getCommunityRecipientIds(communityId);
@@ -56,8 +57,8 @@ async function sendToCommunityMembers(
 
 async function sendToCommunityAdmins(
   communityId: string,
-  title: string,
-  body: string,
+  title: LocalizedText,
+  body: LocalizedText,
   url?: string
 ): Promise<{ successCount: number; failureCount: number }> {
   const recipientIds = await getCommunityAdminIds(communityId);
@@ -81,13 +82,14 @@ export async function notifyCommunityAnnouncement(params: {
   byName?: string;
   url?: string;
 }) {
-  const community = await Community.findById(params.communityId).select('title').lean();
+  const community = await Community.findById(params.communityId).select('title titleAr').lean();
   if (!community) return { successCount: 0, failureCount: 0 };
 
-  const title = 'New community announcement';
+  const title = { en: 'New community announcement', ar: 'إعلان جديد في المجتمع' };
   const postTitle = params.postTitle?.trim() || params.titleText.trim();
   const author = params.byName?.trim() || community.title;
-  const body = `${author} posted: '${postTitle}'.`;
+  const authorAr = params.byName?.trim() || arOr((community as any).titleAr, community.title);
+  const body = { en: `${author} posted: '${postTitle}'.`, ar: `${authorAr} نشر: '${postTitle}'.` };
   return sendToCommunityMembers(params.communityId, title, body, params.url ?? `/communities/${params.communityId}`);
 }
 
@@ -96,11 +98,15 @@ export async function notifyCommunityNewMember(params: {
   memberName: string;
   url?: string;
 }) {
-  const community = await Community.findById(params.communityId).select('title').lean();
+  const community = await Community.findById(params.communityId).select('title titleAr').lean();
   if (!community) return { successCount: 0, failureCount: 0 };
 
-  const title = 'New member joined your community';
-  const body = `${params.memberName.trim() || 'A member'} joined ${community.title}.`;
+  const communityAr = arOr((community as any).titleAr, community.title);
+  const title = { en: 'New member joined your community', ar: 'انضم عضو جديد إلى مجتمعك' };
+  const body = {
+    en: `${params.memberName.trim() || 'A member'} joined ${community.title}.`,
+    ar: `${params.memberName.trim() || 'عضو'} انضم إلى ${communityAr}.`,
+  };
   return sendToCommunityAdmins(params.communityId, title, body, params.url ?? `/communities/${params.communityId}`);
 }
 
@@ -111,12 +117,15 @@ export async function notifyCommunityEventCreated(params: {
   url?: string;
 }) {
   const event = await Event.findById(params.eventId).select('communityNotificationSentAt').lean();
-  const community = await Community.findById(params.communityId).select('title').lean();
+  const community = await Community.findById(params.communityId).select('title titleAr').lean();
   if (!community) return { successCount: 0, failureCount: 0 };
   if ((event as any)?.communityNotificationSentAt) return { successCount: 0, failureCount: 0 };
 
-  const title = 'New event in your community';
-  const body = `A new event has been added to ${community.title}. Tap to see details.`;
+  const title = { en: 'New event in your community', ar: 'فعالية جديدة في مجتمعك' };
+  const body = {
+    en: `A new event has been added to ${community.title}. Tap to see details.`,
+    ar: `تمت إضافة فعالية جديدة إلى ${arOr((community as any).titleAr, community.title)}. اضغط لعرض التفاصيل.`,
+  };
   const result = await sendToCommunityMembers(params.communityId, title, body, params.url ?? `/events/${params.eventId}`);
   if (result.successCount || result.failureCount) {
     await Event.updateOne({ _id: params.eventId }, { $set: { communityNotificationSentAt: new Date() } });
@@ -129,11 +138,14 @@ export async function notifyCommunityGalleryAdded(params: {
   imageCount: number;
   url?: string;
 }) {
-  const community = await Community.findById(params.communityId).select('title').lean();
+  const community = await Community.findById(params.communityId).select('title titleAr').lean();
   if (!community) return { successCount: 0, failureCount: 0 };
 
-  const title = 'New gallery photos added';
-  const body = `${params.imageCount} new photos added to ${community.title} gallery from last weekend's ride.`;
+  const title = { en: 'New gallery photos added', ar: 'تمت إضافة صور جديدة' };
+  const body = {
+    en: `${params.imageCount} new photos added to ${community.title} gallery from last weekend's ride.`,
+    ar: `تمت إضافة ${params.imageCount} صور جديدة إلى معرض ${arOr((community as any).titleAr, community.title)} من رحلة نهاية الأسبوع الماضي.`,
+  };
   return sendToCommunityMembers(params.communityId, title, body, params.url ?? `/communities/${params.communityId}`);
 }
 

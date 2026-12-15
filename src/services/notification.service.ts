@@ -2,6 +2,8 @@ import mongoose from 'mongoose';
 import User from '@/models/user.model';
 import Notification, { INotification } from '@/models/notification.model';
 import { sendWebPushNotification } from '@/services/firebase.service';
+import { LocalizedText, pickText } from '@/services/notification-language.service';
+import { SupportedLanguage } from '@/utils/localization';
 
 export type NotificationChannel = 'in_app' | 'web' | 'fcm';
 
@@ -28,32 +30,37 @@ export async function createInAppNotification(params: {
   });
 }
 
-async function gatherTokensForUser(userId: string): Promise<string[]> {
-  const user = await User.findById(userId).select('fcmTokens').lean();
-  if (!user) return [];
+async function gatherTokensForUser(userId: string): Promise<{ tokens: string[]; lang: SupportedLanguage }> {
+  const user = await User.findById(userId).select('fcmTokens language').lean();
+  if (!user) return { tokens: [], lang: 'en' };
   const tokens: string[] = [];
   const entries = (user as any).fcmTokens || [];
   for (const e of entries) {
     if (e?.token) tokens.push(e.token);
   }
-  return tokens;
+  return { tokens, lang: (user as any).language === 'ar' ? 'ar' : 'en' };
 }
 
 export async function sendNotificationToUser(
   userId: string,
   payload: {
-    title: string;
-    body: string;
+    title: LocalizedText;
+    body: LocalizedText;
     type?: INotification['type'];
     data?: Record<string, unknown>;
   },
   options: NotificationSendOptions = {}
 ) {
+  // Inbox entry and push both use the language the user runs the app in
+  const { tokens, lang } = await gatherTokensForUser(userId);
+  const title = pickText(payload.title, lang);
+  const body = pickText(payload.body, lang);
+
   // Persist in-app notification always
   await createInAppNotification({
     userId,
-    title: payload.title,
-    body: payload.body,
+    title,
+    body,
     type: payload.type,
     data: payload.data,
   });
@@ -62,13 +69,13 @@ export async function sendNotificationToUser(
 
   // For now both `web` and `fcm` use the same FCM tokens via firebase.service
   if (channels.includes('web') || channels.includes('fcm')) {
-    const tokens = await gatherTokensForUser(userId);
     console.log(
       '[PUSH] sendNotificationToUser',
       'userId=' + userId,
       'channels=' + channels.join(','),
       'tokens=' + tokens.length,
-      'title=' + payload.title
+      'lang=' + lang,
+      'title=' + title
     );
     if (tokens.length === 0) return { successCount: 0, failureCount: 0 };
 
@@ -90,7 +97,7 @@ export async function sendNotificationToUser(
       }
     }
     const actionsToSend = options.actions ?? actionsFromData ?? undefined;
-    const response = await sendWebPushNotification(tokens, { title: payload.title, body: payload.body, url: options.url, image: imageToSend, actions: actionsToSend });
+    const response = await sendWebPushNotification(tokens, { title, body, url: options.url, image: imageToSend, actions: actionsToSend });
     console.log(
       '[PUSH] sendNotificationToUser result',
       'userId=' + userId,
@@ -151,8 +158,8 @@ export async function sendNotificationToUser(
 export async function sendNotificationToUsers(
   userIds: string[],
   payload: {
-    title: string;
-    body: string;
+    title: LocalizedText;
+    body: LocalizedText;
     type?: INotification['type'];
     data?: Record<string, unknown>;
   },
@@ -161,7 +168,7 @@ export async function sendNotificationToUsers(
   console.log(
     '[PUSH] sendNotificationToUsers',
     'userCount=' + userIds.length,
-    'title=' + payload.title,
+    'title=' + pickText(payload.title, 'en'),
     'userIds=' + (userIds.length <= 20 ? userIds.join(',') : userIds.slice(0, 20).join(',') + '...')
   );
 

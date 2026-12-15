@@ -3,7 +3,8 @@ import EventResult from '@/models/eventResult.model';
 import User from '@/models/user.model';
 import AppConfig from '@/models/app-config.model';
 import notificationService from '@/services/notification.service';
-import { getUaeStartDate, formatUaeDateTime } from '@/utils/event-date';
+import { getUaeStartDate } from '@/utils/event-date';
+import { LocalizedText, arOr, formatUaeDateTimeIn } from '@/services/notification-language.service';
 import {
   sendEventCancelledByClubEmails,
   sendEventPostponedEmails,
@@ -21,11 +22,27 @@ const STARTED_FLAG = Symbol.for('adcc.eventNotificationSchedulerStarted');
 const getEventStartDate = (eventDate?: Date | string, eventTime?: string): Date | null =>
   getUaeStartDate(eventDate, eventTime);
 
-function formatEventTime(eventDate?: Date | string, eventTime?: string): string {
+function formatEventTime(eventDate?: Date | string, eventTime?: string, lang: 'en' | 'ar' = 'en'): string {
   const start = getEventStartDate(eventDate, eventTime);
   if (!start) return '';
-  return formatUaeDateTime(start);
+  return formatUaeDateTimeIn(start, lang);
 }
+
+/** The event's title in English and (when set) Arabic. */
+const eventTitles = (event: any) => ({ en: String(event.title ?? ''), ar: arOr(event.titleAr, event.title) });
+
+/** "You're registered" text in both languages. */
+function registeredText(event: any): LocalizedText {
+  const t = eventTitles(event);
+  const whenEn = formatEventTime(event.eventDate, event.eventTime, 'en');
+  const whenAr = formatEventTime(event.eventDate, event.eventTime, 'ar');
+  return {
+    en: whenEn ? `✅ You're registered for ${t.en} on ${whenEn}. See you there!` : `✅ You're registered for ${t.en}. See you there!`,
+    ar: whenAr ? `✅ تم تسجيلك في ${t.ar} بتاريخ ${whenAr}. نراك هناك!` : `✅ تم تسجيلك في ${t.ar}. نراك هناك!`,
+  };
+}
+
+const REGISTRATION_CONFIRMED: LocalizedText = { en: 'Registration confirmed', ar: 'تم تأكيد التسجيل' };
 
 async function getAllUserIds(): Promise<string[]> {
   const users = await User.find({}).select('_id').lean();
@@ -37,7 +54,7 @@ async function getParticipantIds(eventId: string, statuses: Array<'joined' | 'ch
   return Array.from(new Set(rows.map((row: any) => String(row.userId))));
 }
 
-async function sendToUsers(userIds: string[], title: string, body: string, url?: string) {
+async function sendToUsers(userIds: string[], title: LocalizedText, body: LocalizedText, url?: string) {
   if (userIds.length === 0) return false;
   try {
     await notificationService.sendNotificationToUsers(userIds, { title, body }, { url });
@@ -49,12 +66,16 @@ async function sendToUsers(userIds: string[], title: string, body: string, url?:
 }
 
 export async function notifyEventPublished(eventId: string): Promise<boolean> {
-  const event = await Event.findById(eventId).select('title eventDate eventTime publishedNotificationSentAt status').lean();
+  const event = await Event.findById(eventId).select('title titleAr eventDate eventTime publishedNotificationSentAt status').lean();
   if (!event) return false;
   if ((event as any).publishedNotificationSentAt) return false;
 
-  const title = 'New event published';
-  const body = `🚴 New event: ${event.title} is now open. Tap to register before spots fill up!`;
+  const t = eventTitles(event);
+  const title = { en: 'New event published', ar: 'فعالية جديدة' };
+  const body = {
+    en: `🚴 New event: ${t.en} is now open. Tap to register before spots fill up!`,
+    ar: `🚴 فعالية جديدة: ${t.ar} متاحة الآن. اضغط للتسجيل قبل اكتمال الأماكن!`,
+  };
   const sent = await sendToUsers(await getAllUserIds(), title, body, `/events/${eventId}`);
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { publishedNotificationSentAt: new Date() } });
@@ -63,26 +84,24 @@ export async function notifyEventPublished(eventId: string): Promise<boolean> {
 }
 
 export async function notifyEventRegistrationConfirmed(params: { eventId: string; userId: string }): Promise<boolean> {
-  const event = await Event.findById(params.eventId).select('title eventDate eventTime').lean();
+  const event = await Event.findById(params.eventId).select('title titleAr eventDate eventTime').lean();
   if (!event) return false;
 
-  const title = 'Registration confirmed';
-  const when = formatEventTime(event.eventDate, event.eventTime);
-  const body = when
-    ? `✅ You're registered for ${event.title} on ${when}. See you there!`
-    : `✅ You're registered for ${event.title}. See you there!`;
-
-  return sendToUsers([params.userId], title, body, `/events/${params.eventId}`);
+  return sendToUsers([params.userId], REGISTRATION_CONFIRMED, registeredText(event), `/events/${params.eventId}`);
 }
 
 export async function notifyEventResultsPublished(eventId: string): Promise<boolean> {
-  const event = await Event.findById(eventId).select('title resultsNotificationSentAt').lean();
+  const event = await Event.findById(eventId).select('title titleAr resultsNotificationSentAt').lean();
   if (!event) return false;
   if ((event as any).resultsNotificationSentAt) return false;
 
   const participantIds = await getParticipantIds(eventId);
-  const title = 'Results published';
-  const body = `🏆 Results are in! Check your ranking and time for ${event.title}.`;
+  const t = eventTitles(event);
+  const title = { en: 'Results published', ar: 'تم نشر النتائج' };
+  const body = {
+    en: `🏆 Results are in! Check your ranking and time for ${t.en}.`,
+    ar: `🏆 النتائج متاحة! اطّلع على ترتيبك ووقتك في ${t.ar}.`,
+  };
   const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}/results`);
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { resultsNotificationSentAt: new Date() } });
@@ -92,13 +111,17 @@ export async function notifyEventResultsPublished(eventId: string): Promise<bool
 }
 
 export async function notifyEventCancelled(eventId: string): Promise<boolean> {
-  const event = await Event.findById(eventId).select('title cancelledNotificationSentAt').lean();
+  const event = await Event.findById(eventId).select('title titleAr cancelledNotificationSentAt').lean();
   if (!event) return false;
   if ((event as any).cancelledNotificationSentAt) return false;
 
   const participantIds = await getParticipantIds(eventId, ['joined', 'checked_in']);
-  const title = 'Event cancelled';
-  const body = `❌ ${event.title} has been cancelled. We apologise for the inconvenience.`;
+  const t = eventTitles(event);
+  const title = { en: 'Event cancelled', ar: 'تم إلغاء الفعالية' };
+  const body = {
+    en: `❌ ${t.en} has been cancelled. We apologise for the inconvenience.`,
+    ar: `❌ تم إلغاء ${t.ar}. نعتذر عن الإزعاج.`,
+  };
   const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}`);
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { cancelledNotificationSentAt: new Date() } });
@@ -108,13 +131,17 @@ export async function notifyEventCancelled(eventId: string): Promise<boolean> {
 }
 
 export async function notifyEventPostponed(eventId: string): Promise<boolean> {
-  const event = await Event.findById(eventId).select('title postponedNotificationSentAt').lean();
+  const event = await Event.findById(eventId).select('title titleAr postponedNotificationSentAt').lean();
   if (!event) return false;
   if ((event as any).postponedNotificationSentAt) return false;
 
   const participantIds = await getParticipantIds(eventId, ['joined', 'checked_in']);
-  const title = 'Event postponed';
-  const body = `⏸️ ${event.title} has been postponed. Your registration is kept; we'll share the new date soon.`;
+  const t = eventTitles(event);
+  const title = { en: 'Event postponed', ar: 'تم تأجيل الفعالية' };
+  const body = {
+    en: `⏸️ ${t.en} has been postponed. Your registration is kept; we'll share the new date soon.`,
+    ar: `⏸️ تم تأجيل ${t.ar}. تسجيلك محفوظ، وسنعلن عن الموعد الجديد قريباً.`,
+  };
   const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}`);
   if (sent) {
     await Event.updateOne({ _id: eventId }, { $set: { postponedNotificationSentAt: new Date() } });
@@ -134,16 +161,23 @@ export async function notifyEventRescheduled(eventId: string): Promise<boolean> 
     { $set: { postponedNotificationSentAt: null } },
     { new: true }
   )
-    .select('title eventDate eventTime')
+    .select('title titleAr eventDate eventTime')
     .lean();
   if (!event) return false;
 
   const participantIds = await getParticipantIds(eventId, ['joined', 'checked_in']);
-  const when = formatEventTime(event.eventDate, event.eventTime);
-  const title = 'New date confirmed';
-  const body = when
-    ? `📅 ${event.title} is now on ${when}. Your registration is kept. See you there!`
-    : `📅 ${event.title} has a new date. Your registration is kept. See you there!`;
+  const t = eventTitles(event);
+  const whenEn = formatEventTime(event.eventDate, event.eventTime, 'en');
+  const whenAr = formatEventTime(event.eventDate, event.eventTime, 'ar');
+  const title = { en: 'New date confirmed', ar: 'تم تأكيد الموعد الجديد' };
+  const body = {
+    en: whenEn
+      ? `📅 ${t.en} is now on ${whenEn}. Your registration is kept. See you there!`
+      : `📅 ${t.en} has a new date. Your registration is kept. See you there!`,
+    ar: whenAr
+      ? `📅 أصبح موعد ${t.ar} في ${whenAr}. تسجيلك محفوظ. نراك هناك!`
+      : `📅 تم تحديد موعد جديد لـ ${t.ar}. تسجيلك محفوظ. نراك هناك!`,
+  };
   const sent = await sendToUsers(participantIds, title, body, `/events/${eventId}`);
   if (sent) {
     void sendEventRescheduledEmails(eventId);
@@ -152,16 +186,10 @@ export async function notifyEventRescheduled(eventId: string): Promise<boolean> 
 }
 
 export async function notifyEventJoined(userId: string, eventId: string): Promise<boolean> {
-  const event = await Event.findById(eventId).select('title eventDate eventTime').lean();
+  const event = await Event.findById(eventId).select('title titleAr eventDate eventTime').lean();
   if (!event) return false;
 
-  const title = 'Registration confirmed';
-  const when = formatEventTime(event.eventDate, event.eventTime);
-  const body = when
-    ? `✅ You're registered for ${event.title} on ${when}. See you there!`
-    : `✅ You're registered for ${event.title}. See you there!`;
-
-  return sendToUsers([userId], title, body, `/events/${eventId}`);
+  return sendToUsers([userId], REGISTRATION_CONFIRMED, registeredText(event), `/events/${eventId}`);
 }
 
 export async function sweepEventReminders(): Promise<void> {
@@ -177,7 +205,7 @@ export async function sweepEventReminders(): Promise<void> {
     status: { $in: ['Open', 'Full', 'Closed'] },
     eventDate: { $gte: minDate, $lte: maxDate },
   })
-    .select('title eventDate eventTime reminder24hSentAt reminder1hSentAt status')
+    .select('title titleAr eventDate eventTime reminder24hSentAt reminder1hSentAt status')
     .lean();
 
   for (const event of events as any[]) {
@@ -192,11 +220,16 @@ export async function sweepEventReminders(): Promise<void> {
 
     if (within24h && !(event as any).reminder24hSentAt) {
       const participantIds = await getParticipantIds(String(event._id));
+      const t = eventTitles(event);
       const reminderTime = event.eventTime ? `tomorrow at ${event.eventTime}` : 'tomorrow';
+      const reminderTimeAr = event.eventTime ? `غداً الساعة ${event.eventTime}` : 'غداً';
       const sent = await sendToUsers(
         participantIds,
-        'Event reminder — 24 hours',
-        `⏰ Reminder: ${event.title} is ${reminderTime}. Don't forget your gear!`,
+        { en: 'Event reminder — 24 hours', ar: 'تذكير بالفعالية — بعد 24 ساعة' },
+        {
+          en: `⏰ Reminder: ${t.en} is ${reminderTime}. Don't forget your gear!`,
+          ar: `⏰ تذكير: ${t.ar} ${reminderTimeAr}. لا تنسَ معداتك!`,
+        },
         `/events/${event._id}`
       );
       if (sent) {
@@ -209,8 +242,11 @@ export async function sweepEventReminders(): Promise<void> {
       const participantIds = await getParticipantIds(String(event._id));
       const sent = await sendToUsers(
         participantIds,
-        'Event reminder — 1 hour',
-        `⏰ Your event starts in 1 hour. Head to the check-in point now!`,
+        { en: 'Event reminder — 1 hour', ar: 'تذكير بالفعالية — بعد ساعة' },
+        {
+          en: `⏰ Your event starts in 1 hour. Head to the check-in point now!`,
+          ar: `⏰ تبدأ فعاليتك بعد ساعة. توجّه إلى نقطة تسجيل الحضور الآن!`,
+        },
         `/events/${event._id}`
       );
       if (sent) {

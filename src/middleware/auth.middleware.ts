@@ -1,5 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, JWTPayload } from '@/utils/jwt.util';
+import { normalizeLanguageCode } from '@/utils/localization';
+import { rememberUserLanguage } from '@/services/notification-language.service';
+
+/** The mobile app sends its language on every request: keep it for push notifications. */
+const rememberAppLanguage = (req: Request, userId?: string): void => {
+  const header = req.headers['x-language'];
+  if (!header) return;
+  rememberUserLanguage(userId, normalizeLanguageCode(header));
+};
 
 export interface AuthRequest extends Request {
   user?: JWTPayload;
@@ -40,6 +49,7 @@ export const authenticate = (req: AuthRequest, res: Response, next: NextFunction
       ...decoded,
       isGuest: false,
     };
+    rememberAppLanguage(req, decoded.id);
 
     next();
   } catch (error: any) {
@@ -79,6 +89,7 @@ export const optionalAuthenticate = (
         ...decoded,
         isGuest: false,
       };
+      rememberAppLanguage(req, decoded.id);
     }
 
     next();

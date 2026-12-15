@@ -47,6 +47,8 @@ export interface IUser extends Document {
     createdAt: Date;
     lastSeenAt: Date;
   }>;
+  /** App language (from the app's x-language header): push notifications use it. */
+  language?: 'en' | 'ar';
   fcmTokens?: Array<{
     token: string;
     userAgent?: string;
@@ -189,6 +191,7 @@ const UserSchema = new Schema(
         lastSeenAt: { type: Date, default: Date.now },
       },
     ],
+    language: { type: String, enum: ['en', 'ar'], default: 'en' },
     fcmTokens: [
       {
         token: { type: String, required: true, index: true },
