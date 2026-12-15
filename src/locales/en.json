@@ -127,6 +127,10 @@
         "no_joined_users_no_show": "No joined participants found to mark as no-show",
         "past_date_not_allowed": "Event date cannot be in the past",
         "join_not_available": "Registration is not open for this event",
+        "join_cancelled": "This event has been cancelled, so registration is closed",
+        "join_postponed": "This event has been postponed. Registration will reopen once a new date is announced",
+        "join_completed": "This event has already taken place, so registration is closed",
+        "join_closed": "Registration for this event is closed",
         "full_capacity": "Sorry, this event is full",
         "cannot_reopen_past_event": "Cannot reopen registration for an event that has already passed"
     },

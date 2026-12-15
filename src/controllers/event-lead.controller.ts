@@ -8,7 +8,9 @@ import { AppError } from '@/utils/app-error';
 import { sendSuccess } from '@/utils/response';
 import { buildCsv, sendCsv } from '@/utils/csv';
 import { idOrSlugFilter } from '@/utils/slug';
-import { getEffectiveEventStatus } from '@/utils/event-date';
+import { getEffectiveEventStatus, getRegistrationClosedKey } from '@/utils/event-date';
+import { t } from '@/utils/i18n';
+import { SupportedLanguage } from '@/utils/localization';
 import type { CreateEventLeadInput } from '@/validators/event-lead.validator';
 import {
   findOrCreateUserByPhone,
@@ -48,6 +50,12 @@ const buildFilter = (eventId: mongoose.Types.ObjectId, trackId?: string) => {
 export const createEventLead = asyncHandler(async (req: Request, res: Response) => {
   const event = await findInternalEvent(paramValue(req.params.eventId));
 
+  const lang = ((req as any).lang || 'en') as SupportedLanguage;
+  // Cancelled / postponed / completed / closed come first, with a message saying why
+  const closedKey = getRegistrationClosedKey(event.eventDate, event.status);
+  if (closedKey) {
+    throw new AppError(t(lang, closedKey), 400);
+  }
   const status = getEffectiveEventStatus(event.eventDate, event.status) ?? '';
   // Full (by status or by count) is checked before any profile is created;
   // registerUserForEvent still takes the slot atomically.
