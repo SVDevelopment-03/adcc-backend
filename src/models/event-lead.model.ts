@@ -1,4 +1,5 @@
 import mongoose, { Document, Schema } from 'mongoose';
+import { softDeletePlugin } from '@/utils/soft-delete';
 
 export const EVENT_LEAD_GENDERS = ['Male', 'Female'] as const;
 
@@ -38,6 +39,9 @@ export interface IEventLead extends Document {
   emergencyContactName: string;
   emergencyContactNumber: string;
   raceTracks: IEventLeadTrack[];
+  /** Set while the lead is in the Trash (softDeletePlugin). */
+  deletedAt?: Date | null;
+  deletedBy?: mongoose.Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -89,5 +93,7 @@ const EventLeadSchema = new Schema(
 
 EventLeadSchema.index({ eventId: 1, createdAt: -1 });
 EventLeadSchema.index({ eventId: 1, 'raceTracks.trackId': 1 });
+// Trashed leads drop out of the list, the CSV export and the website's participant count.
+EventLeadSchema.plugin(softDeletePlugin);
 
 export default mongoose.model<IEventLead>('event_leads', EventLeadSchema);

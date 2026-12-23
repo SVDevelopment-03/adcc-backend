@@ -33,7 +33,14 @@ import {
   duplicateEvent,
 
 } from '@/controllers/event.controller';
-import { createEventLead, getEventLeads, exportEventLeads } from '@/controllers/event-lead.controller';
+import {
+  createEventLead,
+  getEventLeads,
+  exportEventLeads,
+  trashEventLead,
+  restoreEventLead,
+  permanentlyDeleteEventLead,
+} from '@/controllers/event-lead.controller';
 import { createEventLeadSchema } from '@/validators/event-lead.validator';
 import { validate, validateParams } from '@/middleware/validate.middleware';
 import {
@@ -65,6 +72,10 @@ router.get('/:id', optionalAuthenticate, getEventById);
 router.post('/:eventId/leads', validate(createEventLeadSchema), createEventLead);
 router.get('/:eventId/leads/export', authenticate, requireStaffPermission('manage_events'), exportEventLeads);
 router.get('/:eventId/leads', authenticate, requireStaffPermission('manage_events'), getEventLeads);
+// Leads Trash: move to Trash, restore, permanently delete (each recorded in the audit log)
+router.delete('/:eventId/leads/:leadId/permanent', authenticate, requireStaffPermission('manage_events'), permanentlyDeleteEventLead);
+router.patch('/:eventId/leads/:leadId/restore', authenticate, requireStaffPermission('manage_events'), restoreEventLead);
+router.delete('/:eventId/leads/:leadId', authenticate, requireStaffPermission('manage_events'), trashEventLead);
 router.post('/:eventId/results', authenticate, getEventResults);
 router.get('/:eventId/completed-summary', authenticate, getEventCompletedSummary);
 router.get('/:eventId/results',  authenticate, getEventResultsList);
