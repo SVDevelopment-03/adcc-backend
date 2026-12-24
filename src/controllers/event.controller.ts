@@ -1156,12 +1156,13 @@ const updateEventStatus = async (
   status: 'Draft' | 'Open' | 'Full' | 'Closed' | 'Disabled' | 'Cancelled' | 'Postponed' | 'Completed' | 'Archived',
   lang: SupportedLanguage,
   req: AuthRequest,
-  action = 'event.status.update'
+  action = 'event.status.update',
+  extra: Record<string, unknown> = {}
 ) => {
   const previous = await Event.findById(eventId).select('status publishedNotificationSentAt resultsNotificationSentAt cancelledNotificationSentAt').lean();
   const event = await Event.findByIdAndUpdate(
     eventId,
-    { status },
+    { status, ...extra },
     { new: true, runValidators: true }
   )
     .populate('createdBy', 'fullName email')
@@ -1209,7 +1210,23 @@ const updateEventStatus = async (
 };
 
 /**
- * Close event registration
+ * Close the event: status becomes Closed (shown as closed everywhere, no registration)
+ * PATCH /v1/events/:eventId/close-event
+ * Admin only
+ */
+export const closeEvent = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const lang = ((req as any).lang || 'en') as SupportedLanguage;
+  const eventId = Array.isArray(req.params.eventId)
+    ? req.params.eventId[0]
+    : req.params.eventId;
+
+  const event = await updateEventStatus(eventId, 'Closed', lang, req, 'event.close');
+  sendSuccess(res, localizeEventPayload(event.toObject(), lang), t(lang, "event.event_closed"), 200);
+});
+
+/**
+ * Close registration only: the event keeps its status (stays Open and listed)
+ * but takes no more registrations (app join, website form, sponsor link button).
  * PATCH /v1/events/:eventId/close-registration
  * Admin only
  */
@@ -1219,7 +1236,27 @@ export const closeEventRegistration = asyncHandler(async (req: AuthRequest, res:
     ? req.params.eventId[0]
     : req.params.eventId;
 
-  const event = await updateEventStatus(eventId, 'Closed', lang, req, 'event.close');
+  const event = await Event.findByIdAndUpdate(
+    eventId,
+    { registrationClosed: true },
+    { new: true, runValidators: true }
+  )
+    .populate('createdBy', 'fullName email')
+    .populate('trackId', 'title titleAr')
+    .populate('communityId', 'title titleAr');
+  if (!event) {
+    throw new AppError(t(lang, 'event.not_found'), 404);
+  }
+
+  void recordAuditLog({
+    req,
+    action: 'event.registration.close',
+    targetType: 'Event',
+    targetId: String(event._id),
+    targetLabel: event.title,
+    metadata: { status: event.status, registrationClosed: true },
+  });
+
   sendSuccess(res, localizeEventPayload(event.toObject(), lang), t(lang, "event.registration_closed"), 200);
 });
 
@@ -1242,7 +1279,8 @@ export const reopenEventRegistration = asyncHandler(async (req: AuthRequest, res
     throw new AppError(t(lang, 'event.cannot_reopen_past_event'), 400);
   }
 
-  const event = await updateEventStatus(eventId, 'Open', lang, req, 'event.reopen');
+  // Reopens a closed event and/or its closed registration
+  const event = await updateEventStatus(eventId, 'Open', lang, req, 'event.reopen', { registrationClosed: false });
   sendSuccess(res, localizeEventPayload(event.toObject(), lang), t(lang, "event.registration_reopened"), 200);
 });
 
@@ -1443,7 +1481,7 @@ export const joinEvent = asyncHandler(async (req: AuthRequest, res: Response) =>
   }
 
   // Cancelled / postponed / completed (or past) / closed: say why registration is unavailable
-  const closedKey = getRegistrationClosedKey(event.eventDate, event.status);
+  const closedKey = getRegistrationClosedKey(event.eventDate, event.status, event.registrationClosed);
   if (closedKey) {
     throw new AppError(t(lang, closedKey), 400);
   }

@@ -63,10 +63,13 @@ export function toDisplayEventDate(eventDate: Date | string): Date | string {
 export function getRegistrationClosedKey(
   eventDate: Date | string | null | undefined,
   status: string | null | undefined,
+  registrationClosed?: boolean | null,
 ): string | null {
   if (status === 'Cancelled') return 'event.join_cancelled';
   if (status === 'Postponed') return 'event.join_postponed';
   if (status === 'Completed' || (eventDate && isEventCalendarDateInPast(eventDate))) return 'event.join_completed';
+  // Admin closed registration only: the event itself stays Open
+  if (registrationClosed) return 'event.join_closed';
   if (status === 'Open' || status === 'Full') return null;
   return 'event.join_closed';
 }

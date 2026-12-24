@@ -109,6 +109,7 @@
         "invalid_id": "Invalid event ID",
         "not_joined": "User has not joined this event",
         "registration_closed": "Event registration closed successfully",
+        "event_closed": "Event closed successfully",
         "registration_reopened": "Event registration reopened successfully",
         "marked_completed": "Event marked as completed successfully",
         "disabled": "Event disabled successfully",

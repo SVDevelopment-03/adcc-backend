@@ -26,6 +26,7 @@ import {
   deleteGalleryImage,
   addEventGalleryImages,
   closeEventRegistration,
+  closeEvent,
   reopenEventRegistration,
   completeEvent,
   disableEvent,
@@ -133,6 +134,7 @@ router.patch(
 router.delete('/:id', authenticate, requireStaffPermission('manage_events'), deleteEvent);
 router.patch('/:id/restore', authenticate, requireStaffPermission('manage_events'), restoreEvent);
 router.delete('/:id/permanent', authenticate, requireStaffPermission('manage_events'), permanentlyDeleteEvent);
+router.patch('/:eventId/close-event', authenticate, requireStaffPermission('manage_events'), closeEvent);
 router.patch('/:eventId/close-registration', authenticate, requireStaffPermission('manage_events'), closeEventRegistration);
 router.patch('/:eventId/reopen-registration', authenticate, requireStaffPermission('manage_events'), reopenEventRegistration);
 router.patch('/:eventId/complete', authenticate, requireStaffPermission('manage_events'), completeEvent);

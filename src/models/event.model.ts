@@ -82,6 +82,8 @@ export interface IEvent extends Document {
   category?: IEventCategory;
   currentParticipants: number;
   status: 'Open' | 'Draft' | 'Full' | 'Closed' | 'Disabled' | 'Cancelled' | 'Postponed' | 'Completed' | 'Archived';
+  /** Admin "Close registration": the event stays Open (listed, viewable) but takes no registrations. */
+  registrationClosed?: boolean;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -315,6 +317,10 @@ const EventSchema = new Schema(
       type: String,
       enum: ['Draft', 'Open', 'Full', 'Closed', 'Disabled', 'Cancelled', 'Postponed', 'Completed', 'Archived'],
       default: 'Open',
+    },
+    registrationClosed: {
+      type: Boolean,
+      default: false,
     },
     galleryImages: {
       type: [String],

@@ -57,7 +57,7 @@ export const createEventLead = asyncHandler(async (req: Request, res: Response) 
 
   const lang = ((req as any).lang || 'en') as SupportedLanguage;
   // Cancelled / postponed / completed / closed come first, with a message saying why
-  const closedKey = getRegistrationClosedKey(event.eventDate, event.status);
+  const closedKey = getRegistrationClosedKey(event.eventDate, event.status, event.registrationClosed);
   if (closedKey) {
     throw new AppError(t(lang, closedKey), 400);
   }

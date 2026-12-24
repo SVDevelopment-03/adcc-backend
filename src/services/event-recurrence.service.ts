@@ -96,6 +96,8 @@ async function rollForward(sourceId: mongoose.Types.ObjectId, now: Date) {
       slug: await buildOccurrenceSlug(source.title, nextDate),
       // A one-off cancellation or a finished ride doesn't carry over; a draft stays a draft
       status: source.status === 'Draft' ? 'Draft' : 'Open',
+      // "Close registration" was for that one occurrence; next week's copy takes registrations
+      registrationClosed: false,
       currentParticipants: 0,
       repeatWeekly: true,
       raceTracks: Array.isArray(source.raceTracks)
